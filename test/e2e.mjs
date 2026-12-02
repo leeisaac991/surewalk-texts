@@ -220,6 +220,13 @@ await B.js(`document.querySelector('#selRide [data-a=dup]').click()`); await sle
 await B.js(`document.querySelector('#selRide [data-a=dupGo]').click()`);
 await until(() => B.js(`__xl.bg(5,'A') === '#FF0000'`), 'duplicate: row 5 red');
 await until(async () => (await rideOf('5125550104')).sheetState === 'dup', 'texting server sees the duplicate');
+await B.js(`__xl.click(5)`); await sleep(400);
+await B.js(`document.querySelector('#selRide [data-a=undup]').click()`);
+await until(() => B.js(`__xl.bg(5,'A') === '#FFFFFF'`), 'Not a duplicate: row 5 red cleared');
+await B.js(`__xl.click(5)`); await sleep(400);
+await B.js(`document.querySelector('#selRide [data-a=dup]').click()`); await sleep(200);
+await B.js(`document.querySelector('#selRide [data-a=dupGo]').click()`);
+await until(() => B.js(`__xl.bg(5,'A') === '#FF0000'`), 'marked duplicate again');
 await B.js(`__xl.click(2)`); await sleep(300);
 await B.js(`document.querySelector('#selRide [data-a=cancel]').click()`); await sleep(200);
 await B.js(`document.querySelector('#selRide [data-reason="No answer"]').click()`); await sleep(100);
