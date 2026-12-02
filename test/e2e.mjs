@@ -227,10 +227,11 @@ await B.js(`document.querySelector('#selRide [data-a=cancelGo]').click()`);
 await until(() => B.js(`__xl.bg(2,'A') === '#000000' && __xl.text(2,'${C.rsn}') === 'Not Answering' && __xl.text(2,'${C.call}') === ''`), 'cancel: row 2 black, reason, Call Time cleared');
 await until(async () => (await rideOf('5125550101')).sheetState === 'cancelled', 'texting server sees the cancel');
 
-console.log('a new response with the row above\'s copied highlight');
-await B.js(`__xl.row(6, ${JSON.stringify(ride(5, 0, 'Eli', 'Ford', '5125550105', 'PCL', 'Kins'))}); __xl.paint(6, '#FF0000')`);
-await until(() => B.js(`__xl.bg(6,'A') === '#FFFFFF'`), 'copied red cleared from the new ride (row 5 above is our duplicate, kept red)');
-ok(await B.js(`__xl.bg(5,'A') === '#FF0000'`), 'our own duplicate stays red');
+console.log('a new response that arrives highlighted: the panel never touches highlights');
+await B.js(`__xl.row(6, ${JSON.stringify(ride(5, 0, 'Eli', 'Ford', '5125550105', 'PCL', 'Kins'))}); __xl.paint(6, '#FFFF00')`);
+await sleep(2500);
+ok(await B.js(`__xl.bg(6,'A') === '#FFFF00'`), 'the new ride keeps its highlight');
+ok(await B.js(`__xl.bg(5,'A') === '#FF0000' && __xl.bg(2,'A') === '#000000'`), 'duplicate stays red, cancelled stays black');
 await until(async () => { const r = await bridge(); return (r.outbox || []).some(o => o.to.endsWith('5550105')); }, 'the new ride gets its confirmation text');
 
 console.log('rides older than 1 hour are not synced');
@@ -593,6 +594,20 @@ console.log('📍 drop-off check: residence / campus building? (unfamiliar = hel
   st = await rpc('forgetDropoff', (await rpc('getDropDecisions'))[0].key);
   ok((await rpc('getDropDecisions')).length === 0 && by(P.unk).drop === 'unknown' && st.flags.some(f => f.kind === 'Unfamiliar drop-off' && f.phone === P.unk), 'Forget: asked again');
   ok(page.includes('markDropoff') && page.includes('? Drop-off'), 'dashboard has the ? Drop-off chip and ✓ Valid / ✗ Not valid buttons');
+}
+
+console.log('🖍 dispatcher highlights survive new rides arriving (same color as the row above, untouched, < 1 h old)');
+{
+  const top = (await B.js(`Math.max(...SWT.X.rides.map(r => r.row))`)) + 1;
+  await B.js(`__xl.row(${top}, ${JSON.stringify(ride(60, 0, 'Hil', 'Lite', '5125550170', 'PCL', 'Kins'))}); __xl.paint(${top}, '#FFFF00')`);
+  await until(() => B.js(`SWT.X.rides.some(r => r.row === ${top})`), 'first highlighted ride is read');
+  await B.js(`__xl.row(${top + 1}, ${JSON.stringify(ride(61, 0, 'Hol', 'Lite', '5125550171', 'PCL', 'Kins'))}); __xl.paint(${top + 1}, '#FFFF00')`);
+  await until(() => B.js(`SWT.X.rides.some(r => r.row === ${top + 1})`), 'second highlighted ride is read');
+  await B.js(`__xl.row(${top + 2}, ${JSON.stringify(ride(62, 0, 'Hal', 'Lite', '5125550172', 'PCL', 'Kins'))})`); // and one more plain ride after them
+  await until(() => B.js(`SWT.X.rides.some(r => r.row === ${top + 2})`), 'a later ride is read');
+  await sleep(2500);
+  ok(await B.js(`__xl.bg(${top},'A') === '#FFFF00' && __xl.bg(${top + 1},'A') === '#FFFF00' && __xl.bg(${top + 1},'D') === '#FFFF00'`), 'pre-highlighted rows stay highlighted when new rides arrive');
+  ok(await B.js(`__xl.bg(6,'A') === '#FFFF00'`), 'an earlier highlighted ride is still highlighted');
 }
 
 console.log('Calling in its own window (Excel dialog stand-in): the side panel does the sheet work');
