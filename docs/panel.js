@@ -360,6 +360,7 @@
     paintRow(ws, r.row, BLACK);
   });
   const markDup = r => act(r, 'Marked duplicate', [], true, ws => paintRow(ws, r.row, DUP));
+  const unmarkDup = r => act(r, 'Not a duplicate', [], true, ws => paintRow(ws, r.row, '#ffffff')); // back to no fill: an open ride
   const markNotAda = r => act(r, 'Marked not ADA', ['ada'], false, ws => writeField(ws, r.row, 'ada', 'No'));
 
   /*
@@ -755,6 +756,7 @@
     called: id => markCalled(rideOf(id)),
     cancel: (id, reason) => cancelRide(rideOf(id), reason),
     dup: id => markDup(rideOf(id)),
+    undup: id => unmarkDup(rideOf(id)),
     notAda: id => markNotAda(rideOf(id)),
     route: (id, pu, dropoff) => editPlaces(rideOf(id), pu, dropoff),
     group: (ids, letter) => groupRides(ids, letter),
@@ -977,6 +979,7 @@
       <div class="rte">${routeCard('pu', 'Pick-up')}<span class="rarrow">→</span>${routeCard('do', 'Drop-off')}</div>
       ${cl.editing ? '<div class="ract"><button class="btn" data-a="routeCancel">Cancel</button><button class="btn primary" data-a="routeSave">Save to sheet</button></div>' : ''}
       ${r.notes ? `<div class="cnote">Note: ${esc(r.notes)}</div>` : ''}
+      ${stateOf(r) === 'dup' ? '<div class="cacts"><button class="btn" data-a="undup" title="Clears the red: the ride is open again">↩ Not a duplicate</button></div>' : ''}
       ${open ? `<div class="gsec">
         ${L ? `<div class="gcard" style="border-color:${GROUP_COLORS[L]}"><b style="color:${GROUP_COLORS[L]}">Group ${L}</b>
           ${groupMembers(L).map(x => `<span class="gmem">${esc(x.f.first || who(x.f))}${x.id === r.id ? ' <span class="muted">(this rider)</span>' : ''}<button data-a="ungroup" data-id="${esc(x.id)}" aria-label="Remove from group">✕</button></span>`).join('')}</div>` : ''}
@@ -1051,6 +1054,7 @@
       return run(() => api('cancel', id, reason), () => { toast(`${n}'s ride cancelled · ${shown}`, true); advance(id); }, btn);
     }
     if (a === 'dupGo') { cl.confirm = ''; return run(() => api('dup', id), () => { toast(`Row ${r.row} marked duplicate`, true); advance(id); }, btn); }
+    if (a === 'undup') return run(() => api('undup', id), () => { toast(`Row ${r.row} is no longer a duplicate`, true); renderCalling(true); }, btn);
     if (a === 'notAda') return run(() => api('notAda', id), () => { toast(`${n} marked not ADA`, true); renderCalling(true); }, btn);
   }
   // keyboard: ↑ ↓ move · C mark called · E edit route (not while typing in a field)
