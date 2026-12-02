@@ -246,7 +246,6 @@
       await syncPastRides(ctx, allTabList);
       return { name: ws.name, col, rides, lastRow };
     });
-    await clearCopiedColors(X);
     X.byId = new Map(X.rides.map(r => [r.id, r]));
     X.byRow = new Map(X.rides.map(r => [r.row, r]));
     X.night = SWP.nightOf(SWP.austin());
@@ -255,29 +254,9 @@
   }
 
   /*
-   * Excel gives each new form response the formatting of the row above, so after a picked (colored) or cancelled
-   * (black) ride, new rides arrive already highlighted. A ride nobody has touched yet (no dispatcher, call time,
-   * arrival, crew or reason) less than an hour old, whose color is exactly the row above's, had it copied: clear it
-   * (same rule as the dispatch panel).
+   * Highlights belong to the dispatchers: reading the sheet or new rides arriving never changes a row's fill.
+   * (The panel only colors a row when a dispatcher clicks Cancel, Duplicate or Undo.)
    */
-  const painted = new Set(); // rides this panel colored itself (never 'copied')
-  async function clearCopiedColors(x) {
-    const byRow = new Map(x.rides.map(r => [r.row, r])), now = wallMs(SWP.austin()), fixes = [];
-    x.rides.forEach(r => {
-      const above = byRow.get(r.row - 1), f = r.f;
-      if (!above || f.bg === '#ffffff' || f.bg !== above.f.bg || painted.has(r.id)) return;
-      if (['disp', 'call', 'arr', 'loc', 'van', 'drv', 'nav', 'rsn'].some(k => f[k] && f[k] !== '0')) return;
-      const age = (now - wallMs(f.ts)) / 60e3;
-      if (age >= 0 && age <= 60) fixes.push(r);
-    });
-    if (!fixes.length) return;
-    await Excel.run(async ctx => {
-      const ws = await sheetOf(ctx, true);
-      fixes.forEach(r => { const rg = ws.getRange(`${r.row}:${r.row}`); rg.format.fill.clear(); rg.format.font.color = '#000000'; });
-      await ctx.sync();
-    });
-    fixes.forEach(r => { r.f.bg = '#ffffff'; r.cells.forEach(c => { c.bg = '#ffffff'; }); });
-  }
 
   /* ---------------- ride state ---------------- */
   const rgb = h => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h || ''); return m ? m.slice(1).map(x => parseInt(x, 16)) : null; };
@@ -329,7 +308,6 @@
     rg.values = [[String(val)]];
   }
   function paintRow(ws, row, color) {
-    const pr = X && X.byRow.get(row); if (pr) painted.add(pr.id);
     const rg = ws.getRange(`${row}:${row}`);
     if (!color || color === '#ffffff') rg.format.fill.clear(); else rg.format.fill.color = color;
     rg.format.font.color = isBlack(color) ? '#ffffff' : '#000000';
