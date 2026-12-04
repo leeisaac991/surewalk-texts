@@ -6,6 +6,7 @@
 # %LOCALAPPDATA%\surewalk-texts and %LOCALAPPDATA%\surewalk-bridge, which install and update never touch.
 param([switch]$Uninstall, [switch]$Quiet, [string]$Dest = '')
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'   # run by update.ps1 with no console window: a progress bar would throw
 $Name = 'SURE Walk Texts'
 if (-not $Dest) { $Dest = Join-Path $env:LOCALAPPDATA "Programs\$Name" }
 $From = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path.TrimEnd('\')

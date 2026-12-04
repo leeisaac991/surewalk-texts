@@ -239,8 +239,16 @@
       var went = false, t0 = Date.now();
       var iv = setInterval(function () { // wait for the server to go away and come back, then reload
         fetch('/favicon.svg', { cache: 'no-store' }).then(function (r) {
-          if (r.ok && (went || Date.now() - t0 > 150e3)) { clearInterval(iv); location.reload(); }
+          if (r.ok && went) { clearInterval(iv); location.reload(); return; }
+          if (r.ok && Date.now() - t0 > 150e3) { clearInterval(iv); // texting never went away: installed that fast, or the updater never ran
+            post('/api/update', {}).then(function (s) { if (s && s.current === u.latest) location.reload();
+              else { msg.style.color = 'var(--red,#d32f2f)'; msg.style.fontWeight = '600'; msg.textContent = 'The update didn\'t start. Open "Check for updates" in the Start menu (SURE Walk Texts folder) to install it — it shows what went wrong.'; } },
+              function () { location.reload(); }); }
         }, function () { went = true; msg.textContent = 'Installing… texting is restarting (about a minute).'; });
+        if (!went) post('/api/update', {}).then(function (s) { // the updater gave up before stopping texting: say why
+          if (s && s.last && !s.last.ok && !went) { clearInterval(iv); msg.style.color = 'var(--red,#d32f2f)'; msg.style.fontWeight = '600';
+            msg.textContent = s.last.msg + ' You can also try "Check for updates" in the Start menu.'; updInfo = s; updPill(); }
+        }).catch(function () {});
         if (Date.now() - t0 > 300e3) { clearInterval(iv); msg.textContent = 'This is taking long. If texting doesn\'t come back, open "SURE Walk Texts" from the Start menu.'; }
       }, 2000);
     }).catch(function (e) { box.appendChild(updEl('div', 'margin-top:10px;color:var(--red,#d32f2f);font-weight:600', (e && e.message) || 'The update could not start.')); });
