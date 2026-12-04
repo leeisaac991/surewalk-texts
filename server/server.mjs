@@ -2,12 +2,13 @@
 /*
  * SURE Walk Texts — the texting server on this computer.
  *
- *   Excel rides sheet ──(Excel panel posts rides/changes)──▶ GroupMe sync chat ──▶ this server ──▶ BlueFerry ──▶ UT iPhone
- *                     ◀──(panel writes Call Time, cancels…)── GroupMe sync chat ◀──
+ *   Excel rides sheet ──(Excel texts panel posts rides/changes to /v3 here)──▶ this server ──▶ phone bridge ──▶ UT iPhone
+ *                     ◀──(panel writes Call Time, cancels…)──────────────────── this server ◀──
+ * (GroupMe sync was removed 2026-12-03: the Excel panel on this laptop is the only sync.)
  *
  * It runs the SURE Walk Texts code (texting/apps-script/*.gs, unchanged) with local stand-ins for Google's services
  * (gas.js). The dashboard is http://127.0.0.1:8787 ; the bridge (surewalk_bridge) posts to /bridge.
- * Texts in and out, the log and the settings stay on this computer: the chat only ever gets sheet values.
+ * Texts in and out, the log and the settings stay on this computer: the sync lines only ever carry sheet values.
  *
  *   node server/server.mjs [--open]       run (and open the dashboard in the browser)
  *   node server/server.mjs link-bridge    point the phone bridge at this server (keeps a copy of its old config)
@@ -36,11 +37,10 @@ const WIN = process.platform === 'win32'; // Windows: everything under %LOCALAPP
 const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
 const STATE = process.env.SUREWALK_STATE || (WIN ? path.join(LOCAL, 'surewalk-texts') : path.join(process.env.XDG_STATE_HOME || path.join(HOME, '.local/state'), 'surewalk-texts'));
 const CONF_FILE = WIN ? path.join(LOCAL, 'surewalk-texts', 'config.json') : path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), 'surewalk-texts', 'config.json');
-const GM_API = process.env.GROUPME_API || 'https://api.groupme.com/v3';
-const POLL_MS = Number(process.env.SW_POLL_MS || 3000), POST_GAP_MS = Number(process.env.SW_POST_GAP_MS || 1200);
+const POLL_MS = Number(process.env.SW_POLL_MS || 3000);
 const log = (...a) => console.log(new Date().toLocaleTimeString('en-US', { hour12: false }), ...a);
 
-/* ---------------- config (GroupMe token + chat) ---------------- */
+/* ---------------- config (the laptop key) ---------------- */
 function loadConf() { try { return JSON.parse(fs.readFileSync(CONF_FILE, 'utf8')); } catch (e) { return {}; } }
 function saveConf(c) {
   fs.mkdirSync(path.dirname(CONF_FILE), { recursive: true, mode: 0o700 });
@@ -69,31 +69,12 @@ function ensureSetup() {
   gas.flush();
 }
 
-/* ---------------- GroupMe sync ---------------- */
+/* ---------------- sync with the Excel panel ---------------- */
 const sync = { ready: false, lastId: '', lastPollAt: 0, lastError: '', lastExcelAt: 0, posted: 0, seen: new Set() };
 const outFile = path.join(STATE, 'outbox.json');
 let outLines = []; // lines waiting to be posted (survive a restart)
 try { outLines = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch (e) { /* none */ }
 const saveOut = () => { fs.writeFileSync(outFile, JSON.stringify(outLines), { mode: 0o600 }); };
-
-const cleanTok = s => String(s || '').trim()
-  .replace(/^.*(?:x-access-token|access_token|token|bearer)[:=\s]+/i, '')
-  .replace(/^["']|["'];?$/g, '')
-  .trim();
-
-async function gm(pathname, opts = {}) {
-  const token = opts.token || conf.token;
-  if (!token) throw new Error('No GroupMe token yet — open Settings ▸ GroupMe sync.');
-  const url = new URL(GM_API + pathname);
-  Object.entries(opts.query || {}).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res = await fetch(url, { method: opts.method || 'GET', headers: { 'X-Access-Token': token, 'Content-Type': 'application/json' },
-    body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(20000) });
-  if (res.status === 304) return null;
-  if (res.status === 401) throw new Error('GroupMe refused the token (signed out? paste a new one).');
-  if (!res.ok) throw new Error(`GroupMe answered ${res.status}`);
-  const j = await res.json().catch(() => ({}));
-  return j.response;
-}
 
 function take(messages) { // chat messages (any order) -> fold their events into the rides
   let n = 0;
@@ -111,52 +92,13 @@ function take(messages) { // chat messages (any order) -> fold their events into
   return n;
 }
 
-async function backfill() { // tonight's chat history, newest page first
-  const cutoff = Date.now() / 1000 - 20 * 3600, all = [];
-  let before = '';
-  for (let page = 0; page < 40; page++) {
-    const r = await gm(`/groups/${conf.groupId}/messages`, { query: before ? { limit: 100, before_id: before } : { limit: 100 } });
-    const ms = (r && r.messages) || [];
-    all.push(...ms);
-    if (ms.length < 100 || ms[ms.length - 1].created_at < cutoff) break;
-    before = ms[ms.length - 1].id;
-  }
-  sync.seen.clear(); store.rides = {}; sync.lastId = '';
-  const n = take(all.filter(m => m.created_at >= cutoff));
-  if (!sync.lastId && all.length) sync.lastId = all[0].id;
-  log(`GroupMe: read ${all.length} messages, ${n} ride events, ${Object.keys(store.rides).length} rides`);
-}
-
-async function poll() {
-  for (let page = 0; page < 10; page++) {
-    const r = await gm(`/groups/${conf.groupId}/messages`, { query: { after_id: sync.lastId, limit: 100 } });
-    const ms = (r && r.messages) || [];
-    if (!ms.length) break;
-    take(ms);
-    if (ms.length < 100) break;
-  }
-}
-
-async function postPending() {
-  if (!outLines.length) return;
-  const msgs = SWP.pack(outLines.slice(0, 40));
-  const text = msgs[0], used = text.split('\n').length;
-  await gm(`/groups/${conf.groupId}/messages`, { method: 'POST', body: { message: { source_guid: crypto.randomUUID(), text } } });
-  outLines.splice(0, used);
-  saveOut();
-  sync.posted++;
-}
-
-/* ---------------- this laptop as the sync chat (no GroupMe) ---------------- */
-// The Excel panel on this laptop can call this server directly (Edge and Chrome let https pages reach 127.0.0.1 when
-// the server allows it), so the server can BE the sync chat: the same 'sw1' lines in a GroupMe-shaped API under /v3,
-// one laptop key instead of a GroupMe token, and ride data never leaves this laptop. It's the default unless a
-// GroupMe chat was set up here before (conf.mode 'groupme').
+/* ---------------- this laptop as the sync chat ---------------- */
+// The Excel panel on this laptop calls this server directly (Edge and Chrome let https pages reach 127.0.0.1 when
+// the server allows it), so the server IS the sync chat: 'sw1' lines in a small chat-shaped API under /v3, one laptop
+// key, and ride data never leaves this laptop. (An old config.json with a GroupMe token / chat is ignored.)
 const LOCAL_GROUP = 'local', LOCAL_NAME = 'This laptop';
 const chatFile = path.join(STATE, 'chat.jsonl');
 const chat = { msgs: [], seq: 0, loaded: false };
-const isLocal = () => conf.mode === 'local' || (conf.mode !== 'groupme' && !conf.groupId);
-const syncActive = () => isLocal() || !!(conf.token && conf.groupId);
 function localKey() {
   if (!/^[a-f0-9]{32}$/.test(conf.localKey || '')) { conf = Object.assign({}, conf, { localKey: crypto.randomBytes(16).toString('hex') }); saveConf(conf); }
   return conf.localKey;
@@ -190,7 +132,6 @@ async function localApi(req, res, url) {
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
   const out = (code, body) => send(res, code, body, 'application/json; charset=utf-8', cors);
   if (!sameKey(req.headers['x-access-token'], localKey())) return out(401, { meta: { errors: ['wrong laptop key'] } });
-  if (!isLocal()) return out(409, { meta: { errors: ['this laptop syncs through GroupMe right now (dashboard ▸ sync settings)'] } });
   const p = url.pathname;
   if (p === '/v3/users/me') return out(200, { response: { id: LOCAL_GROUP, user_id: LOCAL_GROUP, name: '' } });
   if (p === '/v3/groups') return out(200, { response: [{ id: LOCAL_GROUP, name: LOCAL_NAME }] });
@@ -264,7 +205,7 @@ function requestAdd(b) {
   if (miss.length) return { ok: false, error: 'Fill in the ' + miss.join(', ') + '.' };
   if (phone.length !== 10) return { ok: false, error: 'The phone number needs 10 digits.' };
   if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email)) return { ok: false, error: "That email doesn't look right." };
-  if (!syncActive() || !sync.ready) return { ok: false, error: "Sync with the Excel panel isn't running, so the panel can't get the ride. Set it up first (Sync pill)." };
+  if (!sync.ready) return { ok: false, error: "Sync with the Excel panel isn't running, so the panel can't get the ride. Set it up first (Sync pill)." };
   if (!b.force) {
     const same = tonight().find(r => isOpen(r) && digits(r.f.phone).slice(-10) === phone);
     if (same) return { ok: false, dup: `${same.f.first || 'Someone'}${same.f.last ? ' ' + same.f.last : ''} already has an open ride tonight with that phone (row ${same.f.row}).` };
@@ -281,20 +222,15 @@ function requestAdd(b) {
   return { ok: true, id: ev.id };
 }
 
-let loopBusy = false, nextPostAt = 0;
+let loopBusy = false;
 async function loop() {
   if (loopBusy) return;
   loopBusy = true;
   try {
-    if (isLocal()) { localTick(); sync.lastPollAt = Date.now(); sync.lastError = ''; return; }
-    if (!conf.token || !conf.groupId) { sync.ready = false; return; }
-    if (!sync.ready) { await backfill(); sync.ready = true; }
-    else await poll();
-    if (Date.now() >= nextPostAt && outLines.length) { await postPending(); nextPostAt = Date.now() + POST_GAP_MS; }
-    sync.lastPollAt = Date.now(); sync.lastError = '';
+    localTick(); sync.lastPollAt = Date.now(); sync.lastError = '';
   } catch (e) {
     sync.lastError = String(e.message || e);
-    log(isLocal() ? 'laptop sync:' : 'GroupMe:', sync.lastError);
+    log('laptop sync:', sync.lastError);
   } finally { loopBusy = false; }
 }
 
@@ -365,7 +301,6 @@ function rpc(name, args) {
   if (typeof name !== 'string' || !/^[a-zA-Z]\w*$/.test(name) || name.endsWith('_') || NOT_CALLABLE.has(name) || typeof globalThis[name] !== 'function' || !Object.hasOwn(globalThis, name)) {
     throw new Error('Unknown action: ' + name);
   }
-  if (!sync.ready && name === 'getState' && conf.groupId) { /* still reading the chat: show what we have */ }
   const out = run(() => globalThis[name](...(Array.isArray(args) ? args : [])));
   if (out && typeof out === 'object') {
     if ('sheetUrl' in out) out.sheetUrl = '/log.csv';
@@ -430,9 +365,7 @@ function dashboardHtml() {
 const csvCell = v => { const s = v && typeof v === 'object' && 'd' in v ? new Date(v.d).toLocaleString('en-US') : String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
 function status() {
-  const local = isLocal();
-  return { ready: sync.ready, configured: syncActive(), mode: local ? 'local' : 'groupme', localKey: localKey(),
-    group: local ? LOCAL_NAME : conf.groupName || '', groupId: local ? LOCAL_GROUP : conf.groupId || '', groupmeChat: conf.groupName || '',
+  return { ready: sync.ready, configured: true, mode: 'local', localKey: localKey(), group: LOCAL_NAME, groupId: LOCAL_GROUP,
     lastPollAt: sync.lastPollAt, lastError: sync.lastError, lastExcelAt: sync.lastExcelAt, waiting: outLines.length, posted: sync.posted,
     rides: tonight().length, port: PORT,
     adds: adds.filter(a => Date.now() - a.at < 2 * ADD_WAIT_MS).map(a => Object.assign({ id: a.id, first: a.first, at: a.at }, addState(a))) };
@@ -509,7 +442,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/v3/')) return await localApi(req, res, url); // the Excel panel on this laptop (laptop key)
     if (req.method === 'POST' && p === '/bridge') { // the phone bridge (checks its key itself)
       const body = await readBody(req);
-      if (syncActive() && !sync.ready) return send(res, 503, { error: 'still reading the sync chat' });
+      if (!sync.ready) return send(res, 503, { error: 'still reading the sync chat' });
       const out = run(() => doPost({ postData: { contents: body } }));
       return send(res, 200, out.getContent());
     }
@@ -547,27 +480,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/lookupRider') return send(res, 200, lookupRider(body || {}));
       if (p === '/api/addRide') return send(res, 200, requestAdd(body || {}));
-      if (p === '/api/groups') { // check a token and list its chats
-        const token = cleanTok(body.token || conf.token || '');
-        if (!/^[A-Za-z0-9_-]{20,128}$/.test(token)) return send(res, 200, { ok: false, error: "That doesn't look like a GroupMe token." });
-        try {
-          const [me, gs] = await Promise.all([
-            gm('/users/me', { token }).catch(() => null),
-            gm('/groups', { token, query: { per_page: 100, omit: 'memberships' } })
-          ]);
-          return send(res, 200, { ok: true, name: (me && me.name) || '', groups: (gs || []).map(g => ({ id: g.id, name: g.name })) });
-        } catch (e) { return send(res, 200, { ok: false, error: String(e.message || e) }); }
-      }
-      if (p === '/api/config') {
-        const token = cleanTok(body.token || conf.token || '');
-        const keep = { localKey: conf.localKey };
-        if (body.mode === 'local') { conf = Object.assign({}, conf, { mode: 'local' }); saveConf(conf); sync.ready = false; store.rides = {}; store.ver++; gas.clearCache(); loop(); return send(res, 200, status()); }
-        if (body.newKey) { conf = Object.assign({}, conf, { localKey: '' }); localKey(); return send(res, 200, status()); }
-        if (body.off) { conf = Object.assign({ mode: 'local' }, keep); saveConf(conf); sync.ready = false; store.rides = {}; store.ver++; gas.clearCache(); loop(); return send(res, 200, status()); }
-        if (!token || !body.groupId) return send(res, 200, { ok: false, error: 'Pick a chat.' });
-        conf = Object.assign(keep, { mode: 'groupme', token, groupId: String(body.groupId), groupName: String(body.groupName || '') });
-        saveConf(conf); sync.ready = false;
-        loop();
+      if (p === '/api/config') { // New key (the only setting left: sync is always the Excel panel on this laptop)
+        if ((body || {}).newKey) { conf = Object.assign({}, conf, { localKey: '' }); localKey(); }
         return send(res, 200, status());
       }
     }
@@ -624,8 +538,7 @@ if (cmd === 'test-text') {
 server.listen(PORT, '127.0.0.1', () => {
   log(`SURE Walk Texts: http://127.0.0.1:${PORT}  (log + settings in ${STATE})`);
   if (!WIN) log('⚠ DEPRECATED: the Linux texting computer is a backup only. SURE Walk Texts is developed for Windows now (windows/ — START-TEXTING.cmd on the laptop); no new features land here first.');
-  if (isLocal()) log('Sync: the Excel panel on this laptop (no GroupMe). Its laptop key is on the dashboard ▸ Sync.');
-  else if (!conf.groupId) log('GroupMe sync chat not set yet: open the dashboard ▸ Sync.');
+  log('Sync: the Excel panel on this laptop. Its laptop key is on the dashboard ▸ Sync.');
   if (process.argv.includes('--open')) spawn(WIN ? 'explorer.exe' : 'xdg-open', [`http://127.0.0.1:${PORT}/`], { stdio: 'ignore', detached: true }).unref();
 });
 loop();

@@ -4,7 +4,7 @@
 # Env: VERSION     = release number written to VERSION (default: today, e.g. 2026.11.18)
 # Env: SUREWALK_GS = the .gs folder (default ~/Documents/surewalk/texting/apps-script)
 #      NODE_ZIP    = a node-v*-win-x64.zip to include (default: download the current LTS and check its SHA-256)
-# The zip holds code only - no settings, keys, message logs or GroupMe token.
+# The zip holds code only - no settings, keys or message logs.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(dirname "$HERE")"
 GS="${SUREWALK_GS:-$HOME/Documents/surewalk/texting/apps-script}"
