@@ -57,7 +57,10 @@ const SHEET = { rows: [HEADER,
   ride(1, 3, 'Ava', 'Stone', '5125550101', 'PCL', 'Jester West'),
   ride(2, 2, 'Ben', 'Ortiz', '5125550102', 'Kins', 'Duren'),
   ride(3, 10, 'Cara', 'Wu', '5125550103', 'Gregory Gym', 'Dobie', { rsn: 'Not Ready' }),
-], paint: [[4, '#000000', '#FFFFFF']], table: !!process.env.TABLE }; // TABLE=1: the rides are an Excel table
+], paint: [[4, '#000000', '#FFFFFF']], table: !!process.env.TABLE, // TABLE=1: the rides are an Excel table
+  // last month's tab: Oona rode early in October, then 600 more rides — the lookup has to read the whole tab
+  past: [{ name: 'October', rows: [HEADER, ride(901, 40 * 1440, 'Oona', 'Past', '(512) 555-0199', 'Jester West', 'Dobie'),
+    ...Array.from({ length: 600 }, (_, i) => ride(1000 + i, 39 * 1440 - i * 30, 'F' + i, 'Fill', String(5125510000 + i), 'PCL', 'Duren'))] }] };
 // The Calling window (the add-in opens it with Excel's dialog API): the same files in "remote" mode, with a stand-in
 // for Office's dialog messaging; the side panel's stand-in (installed by the test) loads this page in a frame.
 function callingPage() {
@@ -335,6 +338,8 @@ await B.js(`(() => { const t = document.querySelector('.aprior-trip'); if (t) t.
 ok(await B.js(`document.getElementById('aPu').value === 'Jester West' && document.getElementById('aDo').value === 'Dobie'`), 'trip chip fills pick-up and drop-off');
 await B.js(`document.getElementById('aPriorElse').click()`);
 ok(await B.js(`document.getElementById('aFirst').value === '' && document.getElementById('aPhone').value === '5125550160' && document.getElementById('aPrior').hidden`), '"Someone else" clears fill and hides card while keeping phone');
+await B.js(`document.getElementById('aPhone').value = '512-555-0199'; document.getElementById('aPhone').dispatchEvent(new Event('input'))`);
+await until(() => B.js(`!document.getElementById('aPrior').hidden && /Oona Past/.test(document.getElementById('aPrior').textContent)`), 'lookup finds a rider from early last month (row 2 of a 601-ride October tab)');
 await B.js(`document.getElementById('aClose').click()`);
 if (process.env.TABLE) ok(await B.js(`__xl.writes.includes('table row added') && __xl.tableRows() === ${nr}`), 'rides in an Excel table: the row is added through the table');
 const gus = await until(async () => { const r = await bridge(); return (r.outbox || []).find(o => o.to.endsWith('5550160')); }, 'texting server texts the manual ride');
@@ -379,6 +384,8 @@ console.log('＋ Ride phone lookup on the dashboard');
   ok(/swUpd/.test(page) && /SW_APP_VERSION = "/.test(page), 'dashboard page has the ⬆ Update pill code and the app version');
 }
 const lookupApi = async b => (await fetch(`http://127.0.0.1:${SPORT}/api/lookupRider`, { method: 'POST', headers: { 'X-SW-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json();
+{ const op = await until(async () => { const r = await lookupApi({ phone: '5125550199' }); return r.rides ? r : null; }, 'dashboard lookup finds Oona from last month\'s tab (the panel hands past rides to the server)');
+  ok(op && op.names[0].first === 'Oona' && op.names[0].last === 'Past' && op.routes[0] && op.routes[0].pu === 'Jester West', 'dashboard lookup: Oona Past, Jester West → Dobie'); }
 const lk = await until(async () => { const r = await lookupApi({ phone: '(512) 555-0170' }); return r.rides ? r : null; }, 'lookup finds Jo by a formatted phone');
 ok(lk && lk.names.length === 1 && lk.names[0].first === 'Jo' && lk.names[0].last === 'Desk' && lk.names[0].count === 1, 'lookup: one name, Jo Desk, 1 ride');
 ok(lk && lk.eid === 'jd1' && lk.email === 'jo.desk@utexas.edu' && lk.ada === true, 'lookup: EID, email and ADA from the ＋ Ride record ' + JSON.stringify(lk && [lk.eid, lk.email, lk.ada, lk.eids]));
@@ -485,6 +492,15 @@ console.log('rides dispatch touched first, and rides first seen late, still reac
   ok(!seen['5125550245'], 'not texted while cancelled');
   await B.js(`__xl.paint(${grow}, '#FFFFFF'); __xl.type(${grow}, '${C.rsn}', ''); 1`);
   await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550245']; }, 'un-cancelled: Gil now gets the confirmation text');
+  // Bluetooth drops while the text is being handed to the iPhone: the Windows bridge says "unknown", the text still went
+  const hrow = top + 5;
+  await B.js(`__xl.row(${hrow}, ${JSON.stringify(ride(85, 0, 'Hux', 'Drop', '5125550246', 'PCL', 'Kins'))}); 1`);
+  await until(async () => { const r = await bridge(); const o = (r.outbox || []).find(x => x.to.endsWith('5125550246'));
+    if (o) { seen['5125550246'] = o; await bridge([], [{ outId: o.outId, status: 'unknown', error: "The phone didn't confirm it - check the iPhone before resending (the Bluetooth link closed)" }]); }
+    (r.outbox || []).filter(x => x !== o).forEach(x => bridge([], [{ outId: x.outId, status: 'sent' }])); return !!o; }, 'Hux is texted');
+  await until(async () => (await st('5125550246')).state === 'texted', 'Bluetooth dropped mid-send ("unknown"): the ride moves on to Texted, not stuck on Sending…');
+  const hs = await rpc('getState');
+  ok(!(hs.flags || []).some(f => f.phone === '5125550246' || String(f.phone || '').endsWith('5125550246')), 'no "Text may not have sent" flag for it');
 }
 
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');

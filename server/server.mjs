@@ -135,6 +135,15 @@ async function localApi(req, res, url) {
   const p = url.pathname;
   if (p === '/v3/users/me') return out(200, { response: { id: LOCAL_GROUP, user_id: LOCAL_GROUP, name: '' } });
   if (p === '/v3/groups') return out(200, { response: [{ id: LOCAL_GROUP, name: LOCAL_NAME }] });
+  if (p === '/v3/past' && req.method === 'POST') { // past months' rides from the panel, for the ＋ Ride phone lookup (memory only)
+    let rows;
+    try { rows = JSON.parse(await readBody(req, 12e6)).rides; } catch (e) { return out(400, { meta: { errors: ['bad past rides'] } }); }
+    if (!Array.isArray(rows)) return out(400, { meta: { errors: ['bad past rides'] } });
+    pastRides = rows.filter(r => Array.isArray(r) && r.length >= PAST_KEYS.length).slice(0, 60000)
+      .map(r => Object.fromEntries(PAST_KEYS.map((k, i) => [k, String(r[i] == null ? '' : r[i]).slice(0, 200)])));
+    lookupIdx = null;
+    return out(200, { response: { past: pastRides.length } });
+  }
   if (p !== `/v3/groups/${LOCAL_GROUP}/messages`) return out(404, { meta: { errors: ['not found'] } });
   if (!chat.loaded) chatLoad();
   if (req.method === 'POST') {
@@ -313,7 +322,7 @@ function rpc(name, args) {
 /* ---------------- web ---------------- */
 const TOKEN = crypto.randomBytes(24).toString('hex'); // pages from this server only (blocks other sites' requests)
 const okHost = h => new RegExp(`^(127\\.0\\.0\\.1|localhost|\\[::1\\]):${PORT}$`).test(String(h || ''));
-const readBody = req => new Promise((res, rej) => { let s = ''; req.setEncoding('utf8'); req.on('data', d => { s += d; if (s.length > 2e6) req.destroy(); }); req.on('end', () => res(s)); req.on('error', rej); });
+const readBody = (req, max = 2e6) => new Promise((res, rej) => { let s = ''; req.setEncoding('utf8'); req.on('data', d => { s += d; if (s.length > max) req.destroy(); }); req.on('end', () => res(s)); req.on('error', rej); });
 const send = (res, code, body, type = 'application/json; charset=utf-8', extra = {}) => {
   res.writeHead(code, Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }, extra));
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
@@ -375,6 +384,10 @@ function status() {
 // summed up so the dispatcher can ask "Is this Maliha?". Read only: never writes, never logs the phone or the results.
 // The phone → rides index is built once and rebuilt only when the rides or the log change (or after a minute).
 let lookupIdx = null;
+// Past months (and this month's early rows) as the Excel panel read them: [id, ts, phone, first, last, eid, email, ada, pu, do, rsn].
+// Never written to disk: the panel sends them again after a restart.
+const PAST_KEYS = ['id', 'ts', 'phone', 'first', 'last', 'eid', 'email', 'ada', 'pu', 'do', 'rsn'];
+let pastRides = [];
 const digits10 = v => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d.length === 10 ? d : ''; };
 function lookupIndex() {
   const logs = (() => { try { return gas.logRows() || []; } catch (e) { return []; } })();
@@ -391,6 +404,10 @@ function lookupIndex() {
       cancelled: !!rsn || bg === '#000000', dup: bg === '#ff0000', noShow: /no.?show/i.test(rsn), off: /off.?campus|invalid/i.test(rsn),
       add: r.id.charAt(0) === 'a' }); // typed in on ＋ Ride: not a ride of its own (the sheet's copy is), but it has the EID / email
   });
+  pastRides.forEach(f => { const p = digits10(f.phone), id = 'p' + f.id; if (!p || seen.has(id)) return; seen.add(id);
+    const rsn = f.rsn;
+    add(p, { id, ts: f.ts, first: f.first.trim(), last: f.last.trim(), eid: f.eid.trim(), email: f.email.trim(), ada: /^y/i.test(f.ada), pu: f.pu.trim(), do: f.do.trim(),
+      cancelled: !!rsn, dup: false, noShow: /no.?show/i.test(rsn), off: /off.?campus|invalid/i.test(rsn) }); });
   // ＋ Ride requests made here (memory only): the EID / email the dispatcher typed. Not rides of their own.
   adds.forEach(a => { const f = a.f || {}; add(a.phone10, { id: a.id, ts: String(f.ts || ''), first: String(f.first || '').trim(), last: String(f.last || '').trim(),
     eid: String(f.eid || '').trim(), email: String(f.email || '').trim(), ada: /^y/i.test(String(f.ada || '')), pu: '', do: '', cancelled: false, dup: false, noShow: false, off: false, add: true }); });
