@@ -470,6 +470,21 @@ console.log('rides dispatch touched first, and rides first seen late, still reac
   await until(() => B.js(`/^\\d{1,2}:\\d{2}$/.test(__xl.text(${frow},'${C.call}'))`), 'texting wrote Fay\'s Call Time');
   await B.js(`__xl.type(${frow}, '${PH}', '5125550244'); 1`);
   await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550244']; }, 'a dispatcher fixes the phone: the corrected number gets the confirmation (before: skipped as "already called")');
+  // cancelled in the sheet, then un-cancelled (black + reason taken off): the texting app follows both ways
+  const st = async ph => (await rideOf(ph)) || {};
+  await B.js(`__xl.paint(${frow}, '#000000'); __xl.type(${frow}, '${C.rsn}', 'Not Ready'); 1`);
+  await until(async () => (await st('5125550244')).state === 'cancelled', 'Fay cancelled in the sheet: cancelled in texting');
+  await B.js(`__xl.paint(${frow}, '#FFFFFF'); __xl.type(${frow}, '${C.rsn}', ''); 1`);
+  await until(async () => { const x = await st('5125550244'); return x.state === 'texted' && x.sheetState === 'open'; }, 'un-cancelled (white, no reason): back to Texted in texting (before: stuck on Cancelled)');
+  // cancelled before texting ever saw it, then un-cancelled: it gets its confirmation then
+  const grow = top + 4;
+  await B.js(`__xl.row(${grow}, ${JSON.stringify(ride(84, 0, 'Gil', 'Back', '5125550245', 'PCL', 'Kins', { rsn: 'Not Ready' }))}); __xl.paint(${grow}, '#000000'); 1`);
+  await until(async () => (await st('5125550245')).sheetState === 'cancelled', 'Gil arrives already cancelled');
+  await sleep(1500);
+  { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); }
+  ok(!seen['5125550245'], 'not texted while cancelled');
+  await B.js(`__xl.paint(${grow}, '#FFFFFF'); __xl.type(${grow}, '${C.rsn}', ''); 1`);
+  await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550245']; }, 'un-cancelled: Gil now gets the confirmation text');
 }
 
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');
