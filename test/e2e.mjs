@@ -581,7 +581,11 @@ console.log('👥 group rides by text: same pickup soon after each other -> aske
   ok(g1 && g1.members.length === 2 && !g1.both && g1.members.some(m => m.first === 'Nia'), 'dashboard: Max is grouped with Nia, one side so far');
   const mrow = top, nrow = top + 1;
   const L1 = C.txs ? await until(() => B.js(`(() => { const a = __xl.text(${mrow},'${C.txs}'), b = __xl.text(${nrow},'${C.txs}'); const m = /^\\d{1,2}:\\d{2} · Group ([A-H])$/.exec(a); return m && (b === 'Group ' + m[1] || b.endsWith(' · Group ' + m[1])) && m[1]; })()`), 'Confirmed column: Max "H:MM · Group X", Nia "(H:MM · )Group X"') : 'x';
+  // the old saved wording ("Got it. Please be aware…", Settings saves every message) gives way to the new default
+  await rpc('saveTemplates', { groupJoined: "Got it. Please be aware we may not be able to put your group in the same car because of driver availability. However, we will try our best to get you and {names} in the same vehicle." });
   const ni = await say(P.nia, "Okay - I'm with Max");
+  await rpc('saveTemplates', {});
+  ok(ni.length === 1 && /^Please be aware/.test(ni[0]) && !/^Got it/.test(ni[0]), 'group reply starts with "Please be aware" (not "Got it", which riders read as a promise): ' + JSON.stringify(ni));
   ok(ni.length === 1 && /you and Max/.test(ni[0]), 'Nia (already confirmed by her group): "Okay - I\'m with Max": one text, "you and Max": ' + JSON.stringify(ni));
   st = await rpc('getState');
   const g2 = (st.rides.find(r => r.phone10 === P.nia) || {}).group;
