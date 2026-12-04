@@ -253,6 +253,42 @@
       }, 2000);
     }).catch(function (e) { box.appendChild(updEl('div', 'margin-top:10px;color:var(--red,#d32f2f);font-weight:600', (e && e.message) || 'The update could not start.')); });
   }
-  function tick() { legacy(); addButton(); pill(); updPill(); post('/api/status').then(watchAdds).catch(function () {}); }
+  // 👥 A new group of riders traveling together: a pop-up that stays until you click it away, so you can tell
+  // dispatch out loud (user, 2026-12-04: the dispatchers work the sheet by hand and don't see groups). Once per group
+  // per browser; a group that gains or loses a rider pops up again.
+  var GRP_COLORS = { A: '#ff9500', B: '#af52de', C: '#34a853', D: '#007aff', E: '#e8467c', F: '#00a3a3', G: '#8d6e63', H: '#5c6bc0' };
+  var grpSeen = {}, grpShowing = '';
+  try { grpSeen = JSON.parse(localStorage.getItem('swGroupSeen') || '{}') || {}; } catch (e) { grpSeen = {}; }
+  function grpSig(g) { return g.letter + ':' + g.riders.map(function (r) { return r.row; }).join(','); }
+  function watchGroups(s) {
+    if (grpShowing || !s || !s.groups) return;
+    var g = s.groups.filter(function (x) { return !grpSeen[grpSig(x)]; })[0];
+    if (!g) return;
+    grpShowing = grpSig(g);
+    var bg = updEl('div', 'position:fixed;inset:0;z-index:9400;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)');
+    bg.id = 'swGrpSheet';
+    var box = updEl('div', 'width:min(440px,100%);background:var(--card,#fff);color:var(--text,#000);border-radius:14px;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.35);font:15px/1.4 system-ui,sans-serif;border-top:8px solid ' + (GRP_COLORS[g.letter] || '#ff9500'));
+    box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
+    box.appendChild(updEl('div', 'font-size:20px;font-weight:800;margin-bottom:8px', '👥 Group ' + g.letter + ' — riding together'));
+    g.riders.forEach(function (r) {
+      var line = updEl('div', 'margin:6px 0;padding:6px 10px;border-radius:9px;background:var(--fill,#eee)');
+      line.appendChild(updEl('div', 'font-weight:700', ((r.first || '') + ' ' + (r.last || '')).trim() + (r.row ? '  ·  row ' + r.row : '')));
+      if (r.pu || r.do) line.appendChild(updEl('div', 'font-size:13px;opacity:.8', (r.pu || '?') + ' → ' + (r.do || '?')));
+      box.appendChild(line);
+    });
+    box.appendChild(updEl('div', 'margin-top:10px;font-weight:600', 'Tell dispatch: send them in one car.'));
+    var row = updEl('div', 'display:flex;justify-content:flex-end;margin-top:14px');
+    var ok = updEl('button', 'border:0;border-radius:9px;padding:9px 16px;font:inherit;font-weight:700;cursor:pointer;background:var(--accent,#bf5700);color:#fff', 'Got it — I told dispatch');
+    ok.onclick = function () {
+      grpSeen[grpShowing] = Date.now(); grpShowing = '';
+      var keys = Object.keys(grpSeen).sort(function (a, b) { return grpSeen[b] - grpSeen[a]; }).slice(0, 300), keep = {};
+      keys.forEach(function (k) { keep[k] = grpSeen[k]; }); grpSeen = keep;
+      try { localStorage.setItem('swGroupSeen', JSON.stringify(grpSeen)); } catch (e) {}
+      bg.remove(); watchGroups(s); // the next new group, if any
+    };
+    row.appendChild(ok); box.appendChild(row); bg.appendChild(box); document.body.appendChild(bg);
+    try { ok.focus(); } catch (e) {}
+  }
+  function tick() { legacy(); addButton(); pill(); updPill(); post('/api/status').then(function (s) { watchAdds(s); watchGroups(s); }).catch(function () {}); }
   document.addEventListener('DOMContentLoaded', function () { tick(); setInterval(tick, 5000); updCheck(); setInterval(function () { updCheck(); }, 15 * 60e3); });
 })();

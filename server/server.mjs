@@ -384,8 +384,31 @@ function dashboardHtml() {
 }
 const csvCell = v => { const s = v && typeof v === 'object' && 'd' in v ? new Date(v.d).toLocaleString('en-US') : String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
+// 👥 Tonight's groups still waiting, for the dashboard's "tell dispatch" pop-up (user, 2026-12-04: dispatchers work
+// the sheet by hand, so the texter tells them out loud). From the sheet's Confirmed column ("Group A", set in the
+// calling panel or written for a group formed by text) and texting's own groups not written yet. A rider who's been
+// picked up (Arrival), cancelled or marked duplicate drops out; a group needs 2+ riders still waiting.
+let groupsMemo = { at: 0, list: [] };
+function liveGroups() {
+  if (Date.now() - groupsMemo.at < 3000) return groupsMemo.list;
+  const by = {};
+  const put = (L, m) => { const g = by[L] = by[L] || new Map(); if (m.row && !g.has(String(m.row))) g.set(String(m.row), m); };
+  tonight().forEach(r => { const L = cfGroup(r.f.txs); if (L && isOpen(r) && !String(r.f.arr || '').trim()) put(L, { row: Number(r.f.row) || 0, first: r.f.first || '', last: r.f.last || '', pu: r.f.pu || '', do: r.f.do || '' }); });
+  try {
+    const tx = typeof globalThis.loadTx_ === 'function' ? globalThis.loadTx_() : null;
+    let rides = null; try { rides = globalThis.tonightRides_().rides; } catch (e) { rides = null; }
+    ((tx && tx.groups) || []).filter(g => g.letter && g.rides.length > 1).forEach(g => g.rides.forEach(id => {
+      if (rides && typeof globalThis.rideDone_ === 'function' && globalThis.rideDone_(tx, rides, id)) return;
+      const rec = tx.rides[id], x = (rides || []).find(y => y.id === id) || {};
+      if (rec) put(g.letter, { row: Number(rec.row) || 0, first: rec.first || x.first || '', last: x.last || '', pu: x.pickup || '', do: x.dropoff || '' });
+    }));
+  } catch (e) { /* the sheet's letters are enough */ }
+  const list = Object.keys(by).sort().map(L => ({ letter: L, riders: [...by[L].values()].sort((a, b) => a.row - b.row) })).filter(g => g.riders.length > 1);
+  groupsMemo = { at: Date.now(), list };
+  return list;
+}
 function status() {
-  return { ready: sync.ready, configured: true, mode: 'local', localKey: localKey(), group: LOCAL_NAME, groupId: LOCAL_GROUP,
+  return { groups: liveGroups(), ready: sync.ready, configured: true, mode: 'local', localKey: localKey(), group: LOCAL_NAME, groupId: LOCAL_GROUP,
     lastPollAt: sync.lastPollAt, lastError: sync.lastError, lastExcelAt: sync.lastExcelAt, waiting: outLines.length, posted: sync.posted,
     rides: tonight().length, port: PORT,
     adds: adds.filter(a => Date.now() - a.at < 2 * ADD_WAIT_MS).map(a => Object.assign({ id: a.id, first: a.first, at: a.at }, addState(a))) };
