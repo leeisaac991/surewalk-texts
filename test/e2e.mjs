@@ -522,6 +522,18 @@ console.log('rides dispatch touched first, and rides first seen late, still reac
   await sleep(500); await pumpW();
   ok(a3.length === 0 && !(outs[IVY] || []).length, '"ok" after the wait time: no second text (before: "you\'re confirmed" repeated the wait)');
   ok((await st(IVY)).state === 'confirmed', '…and Ivy counts as confirmed');
+
+  // Send confirmation by hand on a ride texting skipped (a dispatcher wrote the Call Time first)
+  const krow = top + 8, KIP = '5125550249';
+  await B.js(`__xl.row(${krow}, ${JSON.stringify(ride(88, 0, 'Kip', 'Hand', KIP, 'PCL', 'Kins'))}); __xl.type(${krow}, '${C.call}', '22:01'); 1`);
+  await until(async () => (await st(KIP)).state === 'skipped', 'Kip: Call Time written by a person -> not texted (shown as "—")');
+  await sleep(1500); await pumpW();
+  ok(!(outs[KIP] || []).length, 'Kip not texted by itself');
+  const dash = await (await fetch(`http://127.0.0.1:${SPORT}/`)).text();
+  ok(/function canConfirm/.test(dash) && /Resend confirmation/.test(dash) && !/\['ready', 'flagged'\]\.includes\(r\.state\) && !r\.textedAt/.test(dash), 'dashboard: Send confirmation shows for any open ride (skipped too), Resend once texted');
+  await rpc('textRide', (await st(KIP)).id);
+  await until(async () => { await pumpW(); return (outs[KIP] || []).some(b => /REPLY YES/.test(b)); }, 'Send confirmation on a skipped ride texts them the confirmation');
+  await until(async () => (await st(KIP)).state === 'texted', '…and Kip is Texted');
 }
 
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');
