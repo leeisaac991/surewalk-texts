@@ -571,6 +571,13 @@ console.log('👥 group rides by text: same pickup soon after each other -> aske
   const g2 = (st.rides.find(r => r.phone10 === P.nia) || {}).group;
   ok(g2 && g2.both && g2.letter && (!C.txs || g2.letter === L1), `dashboard: they named each other (Group ${g2 && g2.letter})`);
   ok(!st.flags.some(f => ['Confirmed + more', 'Reply', 'Group?'].includes(f.kind) && [P.max, P.nia].includes(f.phone)), 'no flags for Max or Nia');
+  { // 👥 the dashboard pop-up for the texter ("tell dispatch"): the server lists the group with both riders
+    const stat = async () => (await fetch(`http://127.0.0.1:${SPORT}/api/status`, { method: 'POST', headers: { 'X-SW-Token': TOKEN } })).json();
+    const gs = await until(async () => { const s = await stat(); const g = (s.groups || []).find(x => x.letter === g2.letter); return g && g.riders.length >= 2 ? g : null; }, `server status lists Group ${g2.letter} for the "tell dispatch" pop-up`);
+    ok(gs && ['Max', 'Nia'].every(n => gs.riders.some(r => r.first === n)) && gs.riders.every(r => r.row > 0 && r.pu), 'pop-up has Max and Nia with their rows and routes');
+    const page = await (await fetch(`http://127.0.0.1:${SPORT}/`)).text();
+    ok(/function watchGroups/.test(page) && /Got it — I told dispatch/.test(page), 'dashboard has the 👥 group pop-up (stays until "Got it — I told dispatch")');
+  }
   if (C.txs) await until(() => B.js(`/^\\d{1,2}:\\d{2} · Group ${L1}$/.test(__xl.text(${nrow},'${C.txs}'))`), 'Nia\'s Confirmed cell gets her time next to the group');
   const o2 = await say(P.oli, 'no just me');
   st = await rpc('getState');
