@@ -1,5 +1,5 @@
 /* Injected at the top of the dashboard page: google.script.run -> this computer's texting server, plus a
-   "GroupMe sync" pill in the top bar (opens /setup). */
+   "Sync" pill in the top bar (opens /setup: the laptop key for the Excel panel). */
 (function () {
   'use strict';
   var TOKEN = '__TOKEN__';
@@ -25,7 +25,7 @@
     url: { getLocation: function (cb) { cb({ hash: '', parameter: {}, parameters: {} }); } } } };
   window.SW_POST = post;
 
-  // the GroupMe sync pill
+  // the Sync pill (the Excel panel on this laptop)
   function ago(ms) { if (!ms) return 'never'; var s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; }
   function pill() {
     var top = document.querySelector('.top'), b = document.getElementById('swGm');
@@ -39,17 +39,15 @@
     }
     post('/api/status').then(function (s) {
       var dot = !s.configured ? '#9e9e9e' : s.lastError ? '#d32f2f' : !s.ready ? '#f57c00' : '#2e7d32';
-      var lbl = s.mode === 'local' ? 'Sync' : 'GroupMe';
-      var txt = !s.configured ? 'Sync: set up' : s.lastError ? lbl + ': ' + s.lastError : !s.ready ? lbl + ': reading…'
-        : (s.mode === 'local' ? 'Sync: Excel' : 'GroupMe');
+      var txt = !s.configured ? 'Sync: set up' : s.lastError ? 'Sync: ' + s.lastError : !s.ready ? 'Sync: reading…' : 'Sync: Excel';
       b.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;background:' + dot + '"></span>';
       b.appendChild(document.createTextNode(txt));
-      b.title = (s.mode === 'local' ? 'Syncing with the Excel panel on this laptop (no GroupMe)' : 'GroupMe sync chat: ' + (s.group || 'not set')) + '\n' + s.rides + ' rides tonight' + (s.waiting ? ' · ' + s.waiting + ' to post' : '') + '\nLast from Excel: ' + ago(s.lastExcelAt) + '\nChecked: ' + ago(s.lastPollAt) + '\nClick for sync settings (laptop key)';
+      b.title = 'Syncing with the Excel panel on this laptop' + '\n' + s.rides + ' rides tonight' + (s.waiting ? ' · ' + s.waiting + ' to post' : '') + '\nLast from Excel: ' + ago(s.lastExcelAt) + '\nChecked: ' + ago(s.lastPollAt) + '\nClick for sync settings (laptop key)';
     }).catch(function () { b.textContent = 'Texting server offline'; });
   }
 
-  // ＋ Ride: add a ride by hand. This computer can't write the Excel sheet, so the server asks the Excel panel (GroupMe
-  // sync on) to add the row; then it comes back like any ride (and is texted, unless "already talked to them").
+  // ＋ Ride: add a ride by hand. This computer can't write the Excel sheet, so the server asks the Excel panel (sync
+  // on) to add the row; then it comes back like any ride (and is texted, unless "already talked to them").
   var addsSeen = {}, draft = {};
   function say(text, kind) { if (typeof window.toast === 'function') window.toast(text, kind); else alert(text); }
   function addButton() {

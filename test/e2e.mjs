@@ -1,4 +1,4 @@
-// End-to-end: fake GroupMe + the real texting server (running the real .gs code) + the real Excel panel on a fake
+// End-to-end: the real texting server (running the real .gs code) + the real Excel panel on a fake
 // Excel in headless Chromium + a pretend phone bridge. Run with test/run.sh.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,36 +19,15 @@ async function until(fn, msg, ms = 25000) {
   for (;;) { let v; try { v = await fn(); } catch (e) { v = false; } if (v) { ok(true, msg); return v; } if (Date.now() - t0 > ms) { ok(false, msg + ' (timed out)'); return null; } await sleep(300); }
 }
 
-/* ---------- fake GroupMe ---------- */
-// SYNC=laptop: the panel syncs with the texting server itself (the laptop chat, no GroupMe); the fake GroupMe below then
-// only serves the panel page (any message traffic to it is a failure).
-const VIA_LAPTOP = process.env.SYNC === 'laptop';
+/* ---------- the page server (serves the panel page on a fake sheet; the panel syncs with the texting server) ---------- */
 const LKEY = 'abcdef0123456789abcdef0123456789';
-const msgs = []; let seq = 1000, gmChatHits = 0;
 const gm = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'), cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST' };
   const send = (code, body, type = 'application/json') => { res.writeHead(code, Object.assign({ 'Content-Type': type }, cors)); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   if (req.method === 'OPTIONS') return send(204, '');
   if (u.pathname === '/panel') return send(200, u.searchParams.get('remote') ? callingPage() : panelPage(u.searchParams.get('click')), 'text/html');
   if (u.pathname.startsWith('/files/')) return send(200, fs.readFileSync(path.join(ROOT, u.pathname.slice(7))), 'text/javascript');
-  if (u.pathname === '/v3/users/me') return send(200, { response: { name: 'Test Dispatcher', user_id: '1' } });
-  if (u.pathname === '/v3/groups') return send(200, { response: [{ id: 'g1', name: 'SURE Walk Texts sync' }] });
-  const m = /^\/v3\/groups\/g1\/messages$/.exec(u.pathname);
-  if (!m) return send(404, {});
-  gmChatHits++;
-  if (req.method === 'POST') {
-    let s = ''; for await (const d of req) s += d;
-    const text = JSON.parse(s).message.text;
-    if (text.length > 1000) return send(400, { meta: { errors: ['too long'] } });
-    msgs.push({ id: String(++seq), created_at: Math.floor(Date.now() / 1000), text, name: 'poster' });
-    return send(201, { response: { message: msgs[msgs.length - 1] } });
-  }
-  const q = Object.fromEntries(u.searchParams), lim = Number(q.limit || 20);
-  let out;
-  if (q.after_id) out = msgs.filter(x => +x.id > +q.after_id).slice(0, lim);            // oldest first
-  else out = msgs.filter(x => !q.before_id || +x.id < +q.before_id).slice().reverse().slice(0, lim); // newest first
-  if (!out.length) { res.writeHead(304, cors); return res.end(); }
-  send(200, { response: { count: msgs.length, messages: out } });
+  send(404, {});
 });
 
 /* ---------- the Excel panel page on a fake sheet ---------- */
@@ -96,10 +75,8 @@ function panelPage(click) {
   return `<!doctype html><html><head><meta charset="utf-8"></head><body>${html}
 <script>${clock}
 window.FAKE_SHEET = ${JSON.stringify(SHEET)};
-window.SWT_TEST = { tick: 1000, gap: 300, gm: 'http://127.0.0.1:${GPORT}/v3', laptop: 'http://127.0.0.1:${SPORT}/v3' };
-localStorage.setItem('swt.settings', JSON.stringify(${VIA_LAPTOP
-    ? `{ name: 'T. Tester', dispName: true, via: 'laptop', token: '${LKEY}', groupId: 'local', groupName: 'This laptop', sync: true }`
-    : `{ name: 'T. Tester', dispName: true, token: 'tok_${'a'.repeat(30)}', groupId: 'g1', groupName: 'SURE Walk Texts sync', sync: true }`}));
+window.SWT_TEST = { tick: 1000, gap: 300, laptop: 'http://127.0.0.1:${SPORT}/v3' };
+localStorage.setItem('swt.settings', JSON.stringify({ name: 'T. Tester', dispName: true, via: 'laptop', token: '${LKEY}', groupId: 'local', groupName: 'This laptop', sync: true }));
 window.confirm = () => true;
 ${click ? `setTimeout(() => { SWT.openCalling(); __xl.click(${+click}); setTimeout(() => document.querySelector('#selRide [data-a=cancel]').click(), 400); }, 1500);` : ''}
 </script>
@@ -130,9 +107,9 @@ async function browser() {
 function server() {
   const cfg = path.join(TMP, 'cfg', 'surewalk-texts');
   fs.mkdirSync(cfg, { recursive: true });
-  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify(VIA_LAPTOP ? { localKey: LKEY } : { token: 'tok_' + 'b'.repeat(30), groupId: 'g1', groupName: 'SURE Walk Texts sync' }));
+  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ localKey: LKEY }));
   const p = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(`const R=Date,T0=${NOW},R0=R.now();globalThis.Date=class extends R{constructor(...a){super(...(a.length?a:[T0+R.now()-R0]))}static now(){return T0+R.now()-R0}};`), path.join(ROOT, 'server/server.mjs')], {
-    env: Object.assign({}, process.env, { PORT: SPORT, SUREWALK_STATE: path.join(TMP, 'state'), XDG_CONFIG_HOME: path.join(TMP, 'cfg'), GROUPME_API: `http://127.0.0.1:${GPORT}/v3`, SW_POLL_MS: 700, SW_POST_GAP_MS: 200, SW_SEND_GAP_MS: 0 }),
+    env: Object.assign({}, process.env, { PORT: SPORT, SUREWALK_STATE: path.join(TMP, 'state'), XDG_CONFIG_HOME: path.join(TMP, 'cfg'), SW_POLL_MS: 700, SW_POST_GAP_MS: 200, SW_SEND_GAP_MS: 0 }),
     stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
   process.on('exit', () => { try { p.kill('SIGKILL'); } catch (e) { /* gone */ } });
@@ -157,25 +134,15 @@ const B = await browser();
 const sees = async () => (await rpc('getState')).rides.length;
 await until(async () => (await sees()) === 3, 'panel posted tonight\'s 3 rides; the texting server sees them');
 ok(await B.js("!!document.getElementById('restartBtn')"), 'restart button present in the bar');
-// The sync chat as both sides see it: the fake GroupMe's messages, or the texting server's own laptop chat.
-const chatMsgs = () => VIA_LAPTOP ? (() => { try { return fs.readFileSync(path.join(TMP, 'state', 'chat.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { return []; } })() : msgs;
+// The sync lines as both sides see them: the texting server's own laptop chat.
+const chatMsgs = () => { try { return fs.readFileSync(path.join(TMP, 'state', 'chat.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { return []; } };
 const lapi = (p, opts = {}) => fetch(`http://127.0.0.1:${SPORT}/v3${p}`, Object.assign({ headers: Object.assign({ 'X-Access-Token': LKEY, 'Content-Type': 'application/json' }, opts.headers || {}) }, opts.init || {}));
 async function inject(text) { // a message from someone else in the chat
-  if (VIA_LAPTOP) await lapi('/groups/local/messages', { init: { method: 'POST', body: JSON.stringify({ message: { text } }) } });
-  else msgs.push({ id: String(++seq), created_at: Math.floor(Date.now() / 1000), text });
+  await lapi('/groups/local/messages', { init: { method: 'POST', body: JSON.stringify({ message: { text } }) } });
 }
 const evs = () => chatMsgs().map(m => m.text).join('\n');
-if (VIA_LAPTOP) console.log('(sync: this laptop, no GroupMe)');
 ok(/‹sw1›\{"e":"ride","id":"f1"/.test(evs()), 'rides are keyed by the form Id');
 
-const groupsRes = await (await fetch(`http://127.0.0.1:${SPORT}/api/groups`, {
-  method: 'POST',
-  headers: { 'X-SW-Token': TOKEN, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ token: '  Bearer "tok_' + 'c'.repeat(30) + '"  ' })
-})).json();
-ok(groupsRes.ok && groupsRes.groups && groupsRes.groups.length > 0 && groupsRes.name === 'Test Dispatcher', 'api/groups checks and cleans token and gets name from GroupMe');
-await B.js("SWT.saveToken('tok_" + "d".repeat(30) + "')");
-await until(() => B.js("SWT.set.name === 'T. Dispatcher'"), 'panel saveToken updates name from GroupMe');
 
 console.log('auto-text -> Call Time back in the sheet');
 const first = await until(async () => { const r = await bridge(); return r.outbox && r.outbox.length >= 2 && r.outbox; }, 'confirmations queued for Ava and Ben (Cara is cancelled)');
@@ -241,11 +208,6 @@ ok(await B.js(`__xl.bg(6,'A') === '#FFFF00'`), 'the new ride keeps its highlight
 ok(await B.js(`__xl.bg(5,'A') === '#FF0000' && __xl.bg(2,'A') === '#000000'`), 'duplicate stays red, cancelled stays black');
 await until(async () => { const r = await bridge(); return (r.outbox || []).some(o => o.to.endsWith('5550105')); }, 'the new ride gets its confirmation text');
 
-console.log('rides older than 1 hour are not synced');
-await B.js(`__xl.row(7, ${JSON.stringify(ride(99, 90, 'Old', 'Rider', '5125550199', 'PCL', 'Dobie'))})`);
-await sleep(2000);
-ok(!evs().includes('Old') && !evs().includes('5125550199'), 'rides older than 1 hour are not posted to GroupMe');
-
 console.log('a dispatcher edit wins over a stale server edit');
 await B.js(`__xl.type(3,'${C.call}','21:58')`); await sleep(1500);
 await inject(`💬 test ‹sw1›{"e":"upd","id":"f2","src":"s","f":{"call":"22:05"},"was":{"call":""}}`);
@@ -296,7 +258,7 @@ else {
   ok(!JSON.stringify(poll).includes(tp) && !JSON.stringify(poll).includes(name), 'poll.json has no name or phone');
   ok((fs.statSync(path.join(TMP, 'state', 'poll.json')).mode & 0o077) === 0, 'poll.json readable only by the user');
   ok(!fs.readFileSync(path.join(TMP, 'state', 'messages.jsonl'), 'utf8').includes('"Answers"'), 'poll did not go into the message log');
-  ok(!evs().includes('more vans'), 'no poll answers in the GroupMe chat');
+  ok(!evs().includes('more vans'), 'no poll answers in the sync lines');
   const csv = await (await fetch(`http://127.0.0.1:${SPORT}/poll.csv`)).text();
   ok(csv.includes('more vans please'), '/poll.csv downloads the answers');
 
@@ -482,6 +444,49 @@ await B.js(`SWT.cl.filter = 'all'; SWT.choose(${JSON.stringify(joId)}, false), 1
 await B.js(`document.querySelector('#selRide [data-a=notAda]').click(), 1`);
 await until(() => B.js(`__xl.text(${joRow},'${ADA}') === 'No'`), 'Mark not ADA: the ADA cell becomes No');
 
+console.log('rides dispatch touched first, and rides first seen late, still reach texting');
+{
+  const top = (await B.js(`Math.max(...SWT.X.rides.map(r => r.row))`)) + 1;
+  const DIS = L(idx(/^Dispatcher/)), DRV = L(idx(/^Driver$/));
+  // a dispatcher already took the ride (name in Dispatcher) before the texting server saw it: still texted
+  await B.js(`__xl.row(${top}, ${JSON.stringify(ride(80, 0, 'Dan', 'Disp', '5125550240', 'PCL', 'Kins'))}); __xl.type(${top}, '${DIS}', 'C. Chapa'); 1`);
+  // a crew already has it: not texted
+  await B.js(`__xl.row(${top + 1}, ${JSON.stringify(ride(81, 0, 'Cal', 'Crew', '5125550241', 'PCL', 'Kins'))}); __xl.type(${top + 1}, '${DRV}', 'Rachel'); 1`);
+  // first read 90 min after its request (before: never synced, so missing from the dashboard)
+  await B.js(`__xl.row(${top + 2}, ${JSON.stringify(ride(82, 90, 'Old', 'Rider', '5125550242', 'PCL', 'Dobie'))})`);
+  const seen = {};
+  await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550240']; }, 'dispatcher\'s name already in Dispatcher: the ride is still texted (REPLY YES)');
+  ok(/REPLY YES/.test((seen['5125550240'] || {}).body || ''), 'it is the normal confirmation');
+  await until(async () => (await rpc('getState')).rides.some(r => r.phone10 === '5125550242'), 'a ride first read 90 min after its request is on the texting dashboard');
+  await sleep(2000); { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); }
+  ok(!seen['5125550241'], 'a crew already on the ride: not texted');
+  ok(!seen['5125550242'], 'the 90-min-old ride is not auto-texted');
+  const cal = await rideOf('5125550241');
+  ok(cal && /Assigned to Rachel/.test(cal.note || ''), 'the crewed ride says why: ' + (cal && cal.note));
+  // texted (so texting wrote its Call Time), then a dispatcher fixes a typo in the phone: the right number is texted
+  const PH = L(idx(/^Phone/)), frow = top + 3;
+  await B.js(`__xl.row(${frow}, ${JSON.stringify(ride(83, 0, 'Fay', 'Typo', '5125550243', 'PCL', 'Kins'))})`);
+  await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550243']; }, 'Fay is texted at the typo number');
+  await until(() => B.js(`/^\\d{1,2}:\\d{2}$/.test(__xl.text(${frow},'${C.call}'))`), 'texting wrote Fay\'s Call Time');
+  await B.js(`__xl.type(${frow}, '${PH}', '5125550244'); 1`);
+  await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550244']; }, 'a dispatcher fixes the phone: the corrected number gets the confirmation (before: skipped as "already called")');
+  // cancelled in the sheet, then un-cancelled (black + reason taken off): the texting app follows both ways
+  const st = async ph => (await rideOf(ph)) || {};
+  await B.js(`__xl.paint(${frow}, '#000000'); __xl.type(${frow}, '${C.rsn}', 'Not Ready'); 1`);
+  await until(async () => (await st('5125550244')).state === 'cancelled', 'Fay cancelled in the sheet: cancelled in texting');
+  await B.js(`__xl.paint(${frow}, '#FFFFFF'); __xl.type(${frow}, '${C.rsn}', ''); 1`);
+  await until(async () => { const x = await st('5125550244'); return x.state === 'texted' && x.sheetState === 'open'; }, 'un-cancelled (white, no reason): back to Texted in texting (before: stuck on Cancelled)');
+  // cancelled before texting ever saw it, then un-cancelled: it gets its confirmation then
+  const grow = top + 4;
+  await B.js(`__xl.row(${grow}, ${JSON.stringify(ride(84, 0, 'Gil', 'Back', '5125550245', 'PCL', 'Kins', { rsn: 'Not Ready' }))}); __xl.paint(${grow}, '#000000'); 1`);
+  await until(async () => (await st('5125550245')).sheetState === 'cancelled', 'Gil arrives already cancelled');
+  await sleep(1500);
+  { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); }
+  ok(!seen['5125550245'], 'not texted while cancelled');
+  await B.js(`__xl.paint(${grow}, '#FFFFFF'); __xl.type(${grow}, '${C.rsn}', ''); 1`);
+  await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550245']; }, 'un-cancelled: Gil now gets the confirmation text');
+}
+
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');
 {
   const P = { max: '5125550190', nia: '5125550191', oli: '5125550192' };
@@ -557,6 +562,22 @@ console.log('👥 group rides by text: same pickup soon after each other -> aske
   if (C.txs) { // a dispatcher removes Max from the group in the sheet: the texting computer doesn't put it back
     await B.js(`__xl.type(${mrow}, '${C.txs}', '')`); await sleep(2500); await pump(); await sleep(1500);
     ok(await B.js(`/^\\d{1,2}:\\d{2}$/.test(__xl.text(${mrow},'${C.txs}'))`), 'the group letter is written once: a dispatcher\'s change in the sheet stands (only the YES time comes back)');
+    // a busy night: A–H all on riders who are already done -> a new group by text still gets a letter (reused)
+    await B.js(`__xl.type(${mrow}, '${C.arr}', '22:20'); __xl.type(${nrow}, '${C.arr}', '22:20'); 1`);
+    const ftop = top + 7;
+    for (let i = 0; i < 8; i++) {
+      const L = 'ABCDEFGH'[i], row = ftop + i;
+      await B.js(`__xl.row(${row}, ${JSON.stringify(ride(60 + i, 0, 'Fin' + L, 'Grp', '51255502' + String(10 + i), 'PCL', 'Kins'))}); __xl.type(${row}, '${C.arr}', '22:15'); __xl.type(${row}, '${C.txs}', 'Group ${L}'); 1`);
+    }
+    const V = { vin: '5125550230', yul: '5125550231' }, vtop = ftop + 8;
+    await B.js(`__xl.row(${vtop}, ${JSON.stringify(ride(70, 0, 'Vin', 'Grp', V.vin, 'Welch', 'Duren'))})`);
+    await B.js(`__xl.row(${vtop + 1}, ${JSON.stringify(ride(71, 0, 'Yul', 'Grp', V.yul, 'Welch', 'Duren'))})`);
+    await until(async () => { await pump(); return Object.values(V).every(k => (got[k] || []).length); }, 'Vin and Yul get their confirmation texts');
+    await sleep(2500); await pump(); Object.values(V).forEach(take);
+    ok(/Reply with their first names/.test((await say(V.vin, 'yes')).join(' ')), 'Vin says YES and is asked who they ride with');
+    await say(V.vin, 'yul');
+    const VL = await until(() => B.js(`(() => { const m = /\\bGroup ([A-H])$/.exec(__xl.text(${vtop},'${C.txs}')); return m && __xl.text(${vtop + 1},'${C.txs}').endsWith('Group ' + m[1]) && m[1]; })()`), 'A–H all taken by finished riders: Vin + Yul still get a group letter (a finished group\'s, reused)');
+    ok(VL && !(await rpc('getState')).flags.some(f => [V.vin, V.yul].includes(f.phone)), `Vin + Yul grouped as ${VL}, no flags`);
   }
 }
 
@@ -643,9 +664,8 @@ console.log('privacy');
 const all = evs();
 ok(!/Reply YES|SURE Walk got your ride|your ride is cancelled/i.test(all), 'no text-message content in the chat');
 ok(chatMsgs().every(m => m.text.length <= 1000), 'every chat message under 1,000 characters');
-if (VIA_LAPTOP) {
+{
   console.log('laptop sync');
-  ok(gmChatHits === 0, 'no GroupMe chat traffic at all');
   ok((fs.statSync(path.join(TMP, 'state', 'chat.jsonl')).mode & 0o077) === 0, 'the laptop chat file is readable only by the user');
   ok((await lapi('/groups', { headers: { 'X-Access-Token': 'f'.repeat(32) } })).status === 401, 'a wrong laptop key is refused');
   ok((await lapi('/groups', { headers: { Origin: 'https://evil.example' } })).status === 403, 'other websites are refused even with the key');

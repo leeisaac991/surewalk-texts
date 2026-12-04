@@ -3,8 +3,8 @@
  * unchanged on this computer:
  *   PropertiesService  -> <state>/props.json (only this user can read it)
  *   CacheService / LockService / Session / Utilities / ContentService
- *   SpreadsheetApp     -> openById(<the master sheet>) = a virtual sheet over the rides from the GroupMe sync chat;
- *                         every write is recorded (takeChanges) and sent back to the Excel sheet through GroupMe.
+ *   SpreadsheetApp     -> openById(<the master sheet>) = a virtual sheet over the rides the Excel panel synced;
+ *                         every write is recorded (takeChanges) and sent back to the Excel sheet through the panel.
  *                         create()/openById(<log id>) = the message log, <state>/messages.jsonl — it never leaves
  *                         this computer. create('SURE Walk Poll' / 'SURE Walk ETA') = poll.json / eta.json.
  * Installs them as globals (the .gs files expect that). Needs TZ=America/Chicago.

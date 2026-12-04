@@ -37,7 +37,7 @@ process.on('exit', () => { cleanup(); if (process.env.KEEP) { console.log('kept 
 // ---- server
 const env = Object.assign({}, process.env, {
   PORT: String(SPORT), SUREWALK_STATE: path.join(TMP, 'state'), XDG_CONFIG_HOME: path.join(TMP, 'cfg'), LOCALAPPDATA: path.join(TMP, 'local'),
-  GROUPME_API: 'http://127.0.0.1:9/v3', SW_SEND_GAP_MS: '0',
+  SW_SEND_GAP_MS: '0',
 });
 const srv = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 kids.push(srv);

@@ -2,9 +2,9 @@
  * SURE Walk Texts — the Excel panel (Script Lab) for the texting / calling side.
  *   • On the sheet: mark a ride called (Call Time = now), cancel it with a reason, mark it duplicate, fix its pick-up /
  *     drop-off, undo. The ride is the row you click in the sheet (or pick in the list).
- *   • GroupMe sync (Settings, off until you turn it on): new rides and changes go to the sync chat; the texting computer
- *     reads them, texts riders, and posts back its own sheet edits (Call Time, cancels, duplicates, place fixes), which
- *     this panel writes into the sheet — only when the cell still holds what the texting computer saw.
+ *   • Sync with the texting server on this laptop (Auto-text, off until you connect): new rides and changes go to the
+ *     server; it texts riders and sends back its own sheet edits (Call Time, cancels, duplicates, place fixes), which
+ *     this panel writes into the sheet — only when the cell still holds what the texting server saw. (No GroupMe.)
  * Needs protocol.js (window.SWP) loaded first.
  */
 (function () {
@@ -12,9 +12,7 @@
   const SWP = window.SWP;
   const T = window.SWT_TEST || {}; // tests only
   const READ_COLS = 30, SCAN_ROWS = 400, TICK_MS = T.tick || 4000, POST_GAP_MS = T.gap || 1500;
-  const GM = T.gm || 'https://api.groupme.com/v3';
-  // Sync "via this laptop": the texting server on this computer stands in for the GroupMe chat (same API, a laptop key
-  // instead of a GroupMe token, nothing leaves the laptop). set.via = 'laptop' | '' (GroupMe).
+  // Sync with the texting server on this laptop: its /v3 "chat" carries the ride lines (key = the laptop key).
   const LAPTOP = T.laptop || 'http://127.0.0.1:8787/v3';
   const CANCEL_REASONS = ['Chose Alternative Way Home', 'Not Answering', 'Long Wait Time Expected', 'Before Start', 'Not Ready',
     'Not Within Pickup Drop-off Parameters', 'Exceeded 2min Wait', 'After Deadline', 'Wrong Number', 'Not Grouped with Friends', 'Luggage etc.', 'Other'];
@@ -391,8 +389,10 @@
     const L = letter || rides.map(r => cfGroup(r.f.txs)).find(Boolean) || freeLetter();
     return writeGroups(rides.filter(r => cfGroup(r.f.txs) !== L).map(r => ({ r, letter: L })), `Grouped ${rides.length} riders`);
   }
+  // A letter is taken only while one of its riders is still waiting (not picked up, arrived, cancelled or a
+  // duplicate): a busy night reuses the letters of groups that are done instead of running out after A–H.
   function freeLetter() {
-    const used = new Set(X.tonight.map(r => cfGroup(r.f.txs)).filter(Boolean));
+    const used = new Set(X.tonight.filter(r => isOpen(r) && !r.f.arr).map(r => cfGroup(r.f.txs)).filter(Boolean));
     return 'ABCDEFGH'.split('').find(l => !used.has(l)) || 'H';
   }
   // Take one rider out; a group left with one rider is dissolved.
@@ -476,7 +476,7 @@
     return row;
   }
 
-  /* ---------------- GroupMe sync ---------------- */
+  /* ---------------- sync with the texting server on this laptop ---------------- */
   const S = { rides: {} };               // the rides as the chat describes them
   const sync = { ready: false, lastId: '', seen: new Set(), pending: [], todo: [], adds: [], lastPost: 0, err: '', lastServerAt: 0, busy: false };
   async function gm(pathname, query, body, token) {
@@ -487,7 +487,6 @@
     catch (e) { throw new Error("Can't reach the texting server on this laptop — is it running? (allow local network access if Edge asks)"); }
     if (res.status === 304) return null;
     if (res.status === 401) throw new Error('The laptop key is wrong — paste it again (dashboard ▸ Sync).');
-    if (res.status === 409) throw new Error('The texting server sync mode conflict (dashboard ▸ Sync).');
     if (!res.ok) throw new Error('The texting server answered ' + res.status);
     return (await res.json()).response;
   }
@@ -574,15 +573,13 @@
   }
   // The sheet vs the chat: post what the chat doesn't know yet (new rides, changed cells).
   function diff() {
-    const lines = [], nowMs = wallMs(SWP.austin());
+    const lines = [];
     X.tonight.forEach(r => {
       const k = S.rides[r.id];
       if (!k) {
-        // At most send rides submitted up to 1 hour before: older rides are tracked locally without spamming chat
-        if (nowMs - wallMs(r.f.ts) > 60 * 60e3) {
-          SWP.fold(S, { e: 'ride', id: r.id, src: 'ignored', f: r.f });
-          return;
-        }
+        // Every ride tonight goes to the texting server, however old (it only auto-texts rides it sees within 30 min
+        // of their request; older ones show on its dashboard as not texted). Before, rides over 1 hour old when this
+        // panel first read them were never sent, so they were missing from the dashboard.
         const ev = { e: 'ride', id: r.id, src, f: r.f };
         lines.push(SWP.line(ev)); SWP.fold(S, ev);
         logEv('up', `New ride · ${who(r.f)}`, `${r.f.pu} → ${r.f.do}`);
@@ -595,7 +592,6 @@
         ch[f] = r.f[f];
       });
       if (!Object.keys(ch).length) return;
-      if (k.src === 'ignored') { Object.assign(k.f, ch); return; }
       const ev = { e: 'upd', id: r.id, src, f: ch };
       lines.push(SWP.line(ev, k.f));
       logUp(r, ch, k.f);
@@ -636,8 +632,8 @@
   }
 
   /* ======================================================================================================== UI ====
-   * The side panel: a launcher (how many to call, one big "Open Calling"), the Auto-text view (GroupMe relay switch,
-   * status, log, Connect GroupMe) and Settings. Calling (the call list and one rider at a time) opens in its own
+   * The side panel: a launcher (how many to call, one big "Open Calling"), the Auto-text view (sync switch,
+   * status, log, Connect to this laptop) and Settings. Calling (the call list and one rider at a time) opens in its own
    * window in the SURE Walk Texts add-in (Excel's dialog window), or over the side panel in Script Lab. The Calling
    * window can't reach the sheet itself: it asks the side panel (ACTIONS) and gets the rides back (snapshots).
    */
@@ -662,7 +658,6 @@
   const MASCOTS = { bam: ['밤', CAT_SVG], bevo: ['Bevo', BEVO_SVG], none: ['None', '<svg class="mascot" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="34" fill="none" stroke="var(--muted)" stroke-width="4" stroke-dasharray="8 8"/></svg>'] };
 
   const REASONS = [['Rider cancelled', 'Chose Alternative Way Home'], ['No answer', 'Not Answering'], ['Off campus', 'Not Within Pickup Drop-off Parameters'], ['Other', 'Other']];
-  const BM_COPY = "javascript:(()=>{if(!/groupme\\.com$/.test(location.hostname)){alert('Open web.groupme.com first, then click this bookmark.');return}let t=localStorage.getItem('access_token');if(!t){alert('No token found. Log in to GroupMe, then try again.');return}t=t.replace(/^\"|\"$/g,'');navigator.clipboard.writeText(t).then(()=>alert('GroupMe token copied. Paste it in the SURE Walk panel.'),()=>prompt('Copy your GroupMe token:',t))})()";
 
   set = Object.assign({ theme: 'auto', accent: 'orange', mascot: 'bam' }, set);
   if (set.mascot === 'm1') set.mascot = 'bam'; else if (set.mascot === 'm2') set.mascot = 'bevo'; // the placeholders before
@@ -877,20 +872,6 @@
       toast('Syncing with this laptop'); render(); tick();
     } catch (e) { Object.assign(cg, { busy: false, err: e.message || String(e) }); renderConnect(); }
   }
-  async function saveToken(raw) {
-    const tok = cleanTok(raw);
-    if (!tok) return;
-    try {
-      const me = await fetch((T.gm || 'https://api.groupme.com/v3') + '/users/me', { headers: { 'X-Access-Token': tok } }).then(r => r.json()).catch(() => null);
-      if (me && me.response && me.response.name) {
-        const gmParts = String(me.response.name).trim().split(/\s+/).filter(Boolean);
-        const formatted = gmParts.length > 1 ? `${gmParts[0][0].toUpperCase()}. ${gmParts[gmParts.length - 1]}` : (gmParts[0] || '');
-        set = Object.assign({}, set, { name: formatted || me.response.name || set.name || '' });
-        ls.set('settings', set);
-      }
-    } catch (e) {}
-  }
-
   /* ---------- Settings: You / Appearance / Sheet (save as they change) ---------- */
   let setSec = 'look';
   function showSettings(on) {
@@ -1454,12 +1435,7 @@
       setInterval(() => Excel.run(async ctx => { const cur = ctx.workbook.getSelectedRange(); cur.load('address'); await ctx.sync(); onSelect(cur.address); }).catch(() => {}), 1500);
     }
   }
-  const cleanTok = s => String(s || '').trim()
-    .replace(/^.*(?:x-access-token|access_token|token|bearer)[:=\s]+/i, '')
-    .replace(/^["']|["'];?$/g, '')
-    .trim();
-
-  window.SWT = { tick, refresh, get X() { return X; }, get S() { return S; }, sync, undoStack, choose, openCalling, closeCalling, showConnect, saveToken, cl, cg, api, logEv, get set() { return set; } }; // console / tests
+  window.SWT = { tick, refresh, get X() { return X; }, get S() { return S; }, sync, undoStack, choose, openCalling, closeCalling, showConnect, cl, cg, api, logEv, get set() { return set; } }; // console / tests
   if (REMOTE) {
     document.body.classList.add('remote');
     $('calling').hidden = false;
@@ -1476,7 +1452,7 @@
       await tick();
       watchSelection();
       setInterval(tick, TICK_MS);
-      if (!set.token && !T.noConnect) { /* first run: the Auto-text bar says off; Connect GroupMe opens from there */ }
+      if (!set.token && !T.noConnect) { /* first run: the Auto-text bar says off; Connect opens from there */ }
     });
   }
 })();

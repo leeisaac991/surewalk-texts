@@ -26,7 +26,7 @@ if ($Uninstall) {
   if (-not (Ask "Remove $Name from this computer?")) { 'Nothing removed.'; exit 0 }
   $null = Stop-Texting
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $Menu, $StartupFile
-  if (Ask 'Also delete the texting data (settings, GroupMe setup, message log)? This cannot be undone.') {
+  if (Ask 'Also delete the texting data (settings, laptop key, message log)? This cannot be undone.') {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:LOCALAPPDATA 'surewalk-texts'), (Join-Path $env:LOCALAPPDATA 'surewalk-bridge')
     'Texting data deleted.'
   } else { 'Texting data kept (in %LOCALAPPDATA%\surewalk-texts and surewalk-bridge).' }
