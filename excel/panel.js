@@ -391,8 +391,10 @@
     const L = letter || rides.map(r => cfGroup(r.f.txs)).find(Boolean) || freeLetter();
     return writeGroups(rides.filter(r => cfGroup(r.f.txs) !== L).map(r => ({ r, letter: L })), `Grouped ${rides.length} riders`);
   }
+  // A letter is taken only while one of its riders is still waiting (not picked up, arrived, cancelled or a
+  // duplicate): a busy night reuses the letters of groups that are done instead of running out after A–H.
   function freeLetter() {
-    const used = new Set(X.tonight.map(r => cfGroup(r.f.txs)).filter(Boolean));
+    const used = new Set(X.tonight.filter(r => isOpen(r) && !r.f.arr).map(r => cfGroup(r.f.txs)).filter(Boolean));
     return 'ABCDEFGH'.split('').find(l => !used.has(l)) || 'H';
   }
   // Take one rider out; a group left with one rider is dissolved.

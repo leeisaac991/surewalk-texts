@@ -327,16 +327,21 @@ function syncGroups(tx, byRow) {
   const groups = (tx.groups || []).filter(g => g.rides.length > 1);
   if (!groups.length) return;
   const rideOf = id => { const rec = tx.rides[id]; return rec && (byRow[rec.row] || []).find(x => String(x.f.phone || '').replace(/\D/g, '').slice(-10) === rec.phone10); };
+  // A letter is taken only while one of its riders is still waiting (the texting code's rideDone_: picked up, arrived,
+  // cancelled, duplicate or gone): letters of finished groups are reused, so a busy night never runs out after A–H.
+  let tonight = null;
+  try { tonight = typeof globalThis.tonightRides_ === 'function' && typeof globalThis.rideDone_ === 'function' ? globalThis.tonightRides_().rides : null; } catch (e) { tonight = null; }
+  const live = id => !tonight || !globalThis.rideDone_(tx, tonight, id);
   const used = new Set();
-  Object.values(tx.rides).forEach(rec => (byRow[rec.row] || []).forEach(x => { const L = cfGroup(x.f.txs); if (L) used.add(L); }));
-  groups.forEach(g => { if (g.letter) used.add(g.letter); });
+  Object.keys(tx.rides).forEach(id => { if (live(id)) { const r = rideOf(id); const L = r && cfGroup(r.f.txs); if (L) used.add(L); } });
+  groups.forEach(g => { if (g.letter && g.rides.some(live)) used.add(g.letter); });
   let changed = false;
   groups.forEach(g => {
     g.wrote = g.wrote || {};
     if (!g.letter) {
       const have = g.rides.map(id => { const r = rideOf(id); return r && cfGroup(r.f.txs); }).find(Boolean);
       g.letter = have || 'ABCDEFGH'.split('').find(L => !used.has(L)) || '';
-      if (!g.letter) return log('groups: no free letter (A–H all used tonight)');
+      if (!g.letter) return log('groups: no free letter (8 groups A–H still waiting at once)');
       used.add(g.letter); changed = true;
     }
     g.rides.forEach(id => {

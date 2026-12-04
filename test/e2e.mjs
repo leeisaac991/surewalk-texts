@@ -557,6 +557,22 @@ console.log('👥 group rides by text: same pickup soon after each other -> aske
   if (C.txs) { // a dispatcher removes Max from the group in the sheet: the texting computer doesn't put it back
     await B.js(`__xl.type(${mrow}, '${C.txs}', '')`); await sleep(2500); await pump(); await sleep(1500);
     ok(await B.js(`/^\\d{1,2}:\\d{2}$/.test(__xl.text(${mrow},'${C.txs}'))`), 'the group letter is written once: a dispatcher\'s change in the sheet stands (only the YES time comes back)');
+    // a busy night: A–H all on riders who are already done -> a new group by text still gets a letter (reused)
+    await B.js(`__xl.type(${mrow}, '${C.arr}', '22:20'); __xl.type(${nrow}, '${C.arr}', '22:20'); 1`);
+    const ftop = top + 7;
+    for (let i = 0; i < 8; i++) {
+      const L = 'ABCDEFGH'[i], row = ftop + i;
+      await B.js(`__xl.row(${row}, ${JSON.stringify(ride(60 + i, 0, 'Fin' + L, 'Grp', '51255502' + String(10 + i), 'PCL', 'Kins'))}); __xl.type(${row}, '${C.arr}', '22:15'); __xl.type(${row}, '${C.txs}', 'Group ${L}'); 1`);
+    }
+    const V = { vin: '5125550230', yul: '5125550231' }, vtop = ftop + 8;
+    await B.js(`__xl.row(${vtop}, ${JSON.stringify(ride(70, 0, 'Vin', 'Grp', V.vin, 'Welch', 'Duren'))})`);
+    await B.js(`__xl.row(${vtop + 1}, ${JSON.stringify(ride(71, 0, 'Yul', 'Grp', V.yul, 'Welch', 'Duren'))})`);
+    await until(async () => { await pump(); return Object.values(V).every(k => (got[k] || []).length); }, 'Vin and Yul get their confirmation texts');
+    await sleep(2500); await pump(); Object.values(V).forEach(take);
+    ok(/Reply with their first names/.test((await say(V.vin, 'yes')).join(' ')), 'Vin says YES and is asked who they ride with');
+    await say(V.vin, 'yul');
+    const VL = await until(() => B.js(`(() => { const m = /\\bGroup ([A-H])$/.exec(__xl.text(${vtop},'${C.txs}')); return m && __xl.text(${vtop + 1},'${C.txs}').endsWith('Group ' + m[1]) && m[1]; })()`), 'A–H all taken by finished riders: Vin + Yul still get a group letter (a finished group\'s, reused)');
+    ok(VL && !(await rpc('getState')).flags.some(f => [V.vin, V.yul].includes(f.phone)), `Vin + Yul grouped as ${VL}, no flags`);
   }
 }
 
