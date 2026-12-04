@@ -534,6 +534,22 @@ console.log('rides dispatch touched first, and rides first seen late, still reac
   await rpc('textRide', (await st(KIP)).id);
   await until(async () => { await pumpW(); return (outs[KIP] || []).some(b => /REPLY YES/.test(b)); }, 'Send confirmation on a skipped ride texts them the confirmation');
   await until(async () => (await st(KIP)).state === 'texted', '…and Kip is Texted');
+
+  // An invalid ride (off-campus pickup) the dispatcher says is fine: confirmation instead of the cancel text
+  const lrow = top + 9, LOU = '5125550250', mrow = top + 10, MAE = '5125550251';
+  await B.js(`__xl.row(${lrow}, ${JSON.stringify(ride(89, 0, 'Lou', 'Off', LOU, 'Kerbey Lane Cafe', 'Kins'))}); __xl.row(${mrow}, ${JSON.stringify(ride(90, 0, 'Mae', 'Etc', MAE, 'ETC back lot', 'Kins'))}); 1`);
+  await until(async () => (await st(LOU)).invalid === 'cx_offcampus', 'Lou: off-campus pickup -> invalid, held');
+  await until(async () => { await pumpW(); return (outs[MAE] || []).some(b => /REPLY YES/.test(b)); }, '"ETC back lot" is an on-campus pickup: Mae is texted');
+  ok(!(outs[LOU] || []).length, 'Lou not texted while invalid');
+  const dash2 = await (await fetch(`http://127.0.0.1:${SPORT}/`)).text();
+  ok(/function textAnyway/.test(dash2) && /It's fine — send confirmation/.test(dash2), 'dashboard: invalid rides have "It\'s fine — send confirmation"');
+  await rpc('textRide', (await st(LOU)).id);
+  await until(async () => { await pumpW(); return (outs[LOU] || []).some(b => /REPLY YES/.test(b)); }, 'sent anyway: Lou gets the confirmation, not the cancel text');
+  const lou = await st(LOU), gsL = await rpc('getState');
+  ok(lou.state === 'texted' && !lou.invalid, '…Lou is Texted, no longer invalid (' + lou.state + ', ' + lou.note + ')');
+  ok(!(gsL.flags || []).some(f => !f.done && (f.rideId === lou.id)), '…and off Needs a look');
+  await sleep(1500); await pumpW();
+  ok((await st(LOU)).state === 'texted' && !(await st(LOU)).invalid, '…and stays that way (not flagged again)');
 }
 
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');
