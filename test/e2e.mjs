@@ -501,6 +501,27 @@ console.log('rides dispatch touched first, and rides first seen late, still reac
   await until(async () => (await st('5125550246')).state === 'texted', 'Bluetooth dropped mid-send ("unknown"): the ride moves on to Texted, not stuck on Sending…');
   const hs = await rpc('getState');
   ok(!(hs.flags || []).some(f => f.phone === '5125550246' || String(f.phone || '').endsWith('5125550246')), 'no "Text may not have sent" flag for it');
+
+  // "When should I leave?" -> the wait; "ok" -> confirmed, but no second text with the same wait in it
+  const irow = top + 6, jrow = top + 7, IVY = '5125550247', JIL = '5125550248';
+  await B.js(`__xl.row(${irow}, ${JSON.stringify(ride(86, 22, 'Ivy', 'Wait', IVY, 'PCL', 'Kins'))}); __xl.row(${jrow}, ${JSON.stringify(ride(87, 0, 'Jil', 'New', JIL, 'PCL', 'Kins'))}); 1`);
+  const outs = {};
+  const pumpW = async (inbound = []) => { const r = await bridge(inbound); (r.outbox || []).forEach(o => { const k = o.to.slice(-10); (outs[k] = outs[k] || []).push(o.body); }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); };
+  await until(async () => { await pumpW(); return (outs[IVY] || []).length && (outs[JIL] || []).length; }, 'Ivy (asked 22 min ago) and Jil (just now) get their confirmation texts');
+  const hiOf = s => { const m = /about (\d+)–(\d+) min/.exec(s || ''); return m ? +m[2] : NaN; };
+  const gsW = await rpc('getState'), ivyEta = (gsW.rides.find(r => r.phone10 === IVY) || {}).eta, jilEta = (gsW.rides.find(r => r.phone10 === JIL) || {}).eta;
+  ok(hiOf(ivyEta) < hiOf(jilEta), `the wait counts what they've already waited: Ivy (22 min in) ${ivyEta} < Jil (new) ${jilEta}`);
+  outs[IVY] = [];
+  let tw = NOW + 900e3;
+  const sayW = async text => { await pumpW([{ id: 'w' + (tw += 1000), from: '+1' + IVY, text }]); /* no ts: the server's clock */ await sleep(300); await pumpW(); const b = outs[IVY] || []; outs[IVY] = []; return b; };
+  const a1 = await sayW('When do you think i should leave');
+  ok(a1.length === 1 && /wait time is about/.test(a1[0]), '"when should I leave?" gets the wait time');
+  const a2 = await sayW('how long');
+  ok(a2.length === 0, 'asked again right away: no second wait-time text');
+  const a3 = await sayW('ok');
+  await sleep(500); await pumpW();
+  ok(a3.length === 0 && !(outs[IVY] || []).length, '"ok" after the wait time: no second text (before: "you\'re confirmed" repeated the wait)');
+  ok((await st(IVY)).state === 'confirmed', '…and Ivy counts as confirmed');
 }
 
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');

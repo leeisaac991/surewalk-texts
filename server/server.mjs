@@ -343,6 +343,7 @@ const verNewer = (a, b) => { // is version a newer than b? (2026.11.19 / 2026.11
   return false;
 };
 let upd = { at: 0, latest: '', notes: '', err: '' }, updating = 0;
+const UPDATE_STATUS = path.join(LOCAL, 'surewalk-texts', 'update-status.json');
 async function updateInfo(force) {
   const current = appVersion(), supported = WIN && fs.existsSync(UPDATER) && !!current;
   if (!supported) return { supported, current, latest: '', newer: false, notes: '', error: '', updating: false }; // (no GitHub call)
@@ -354,12 +355,22 @@ async function updateInfo(force) {
       upd = { at: Date.now(), latest: String(j.tag_name || '').replace(/^v/, ''), notes: String(j.body || '').slice(0, 600), err: '' };
     } catch (e) { upd = Object.assign({}, upd, { at: Date.now(), err: String((e && e.message) || e) }); }
   }
-  return { supported, current, latest: upd.latest, newer: !!upd.latest && verNewer(upd.latest, current), notes: upd.notes, error: upd.err, updating: !!updating };
+  // The updater's answer to Update now (update-status.json, written by update.ps1 -Yes): a failure is shown on the
+  // dashboard, and Update now can be pressed again (before: one failed try blocked it until texting restarted).
+  let last = null;
+  try { const j = JSON.parse(fs.readFileSync(UPDATE_STATUS, 'utf8')); if (updating && Number(j.at) >= updating - 5e3) last = { ok: !!j.ok, msg: String(j.msg || '').slice(0, 400) }; } catch (e) { /* none yet */ }
+  if (updating && (last || Date.now() - updating > 10 * 60e3)) updating = 0;
+  return { supported, current, latest: upd.latest, newer: !!upd.latest && verNewer(upd.latest, current), notes: upd.notes, error: upd.err, updating: !!updating, last };
 }
 function startUpdate() {
   // A separate, hidden PowerShell: it outlives this server (the updater stops it) and starts texting again when done.
   const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  spawn(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', UPDATER, '-Check', '-Yes'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  try { fs.unlinkSync(UPDATE_STATUS); } catch (e) { /* none */ }
+  // Started through `start /min` like START-TEXTING's update check, so PowerShell gets a console of its own (hidden
+  // once it starts). Spawned straight from here it had none, which most likely made Update now fail silently (2026-12-03).
+  const cmd = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+  spawn(cmd, [`/d /s /c "start "" /min "${ps}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${UPDATER}" -Check -Yes"`],
+    { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
   updating = Date.now();
 }
 
