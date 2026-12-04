@@ -136,70 +136,69 @@
   }
   let X = null; // { name, col, rides: [ride], byId, byRow }
   let pastRides = [];
-  let pastRidesAt = 0;
-  let pastRidesLookback = -1;
-  async function syncPastRides(ctx, allTabs) {
+  let pastRetryAt = 0, pastPosted = true; // the texting server has the latest pastRides (for the dashboard's ＋ Ride lookup)
+  // Past rides for the ＋ Ride phone lookup: EVERY row of the past month tabs (up to ⚙ lookback months), plus this
+  // month's rows above the part readSheet scans (before: only the last ~460 rows of each tab, so most of a busy month
+  // was never searched). Past tabs barely change: re-read every 30 min; this month's early rows every 5 min.
+  let pastTabRides = [], pastTabsKey = '', pastTabsAt = 0, curEarly = [], curEarlyAt = 0, curEarlyKey = '';
+  const PAST_CHUNK = 2000;
+  async function readRows(ctx, ws, col, from, to) { // rows from..to (1-based) -> [{ id, row, f, notes }]
+    const out = [];
+    for (let a = from; a <= to; a += PAST_CHUNK) {
+      const b = Math.min(to, a + PAST_CHUNK - 1);
+      const rg = ws.getRangeByIndexes(a - 1, 0, b - a + 1, READ_COLS); rg.load('values,text');
+      await ctx.sync();
+      for (let i = 0; i < rg.values.length; i++) {
+        const v = rg.values[i], t = rg.text[i];
+        const ts = rowTs(col, v, t);
+        if (!ts) continue;
+        const get = k => (col[k] ? String(t[col[k] - 1] == null ? '' : t[col[k] - 1]).trim() : '');
+        const f = { ts, row: String(a + i) };
+        RIDE_FIELDS.forEach(k => { f[k] = get(k); });
+        if (f.rsn === '0') f.rsn = '';
+        if (col.phone && /^#*$/.test(f.phone)) f.phone = String(v[col.phone - 1] == null ? '' : v[col.phone - 1]);
+        out.push({ id: ws.__tab + ':' + rideId(col, v, t, ts, a + i), row: a + i, f, notes: get('notes') });
+      }
+    }
+    return out;
+  }
+  async function syncPastRides(ctx, allTabs, curWs, curCol, curTop) {
     const lookback = set.lookback != null ? set.lookback : 6;
-    if (Date.now() - pastRidesAt < 300e3 && pastRidesLookback === lookback) return;
+    let changed = false;
     try {
-      const curMonth = nightMonth();
-      const pastTabs = (allTabs || [])
-        .filter(t => !/pairing/i.test(t.name) && t.name !== ridesTab && monthOfTab(t.name) >= 0)
+      if (!allTabs || !allTabs.length) { // a tab picked in ⚙ Settings: readSheet didn't list the tabs
+        const wss = ctx.workbook.worksheets; wss.load('items/name,items/position'); await ctx.sync();
+        allTabs = allTabList = wss.items.slice().sort((a, b) => a.position - b.position).map(x => ({ name: x.name, position: x.position }));
+      }
+      const curName = set.tab || ridesTab, curMonth = nightMonth();
+      const pastTabs = allTabs
+        .filter(t => !/pairing/i.test(t.name) && t.name !== curName && monthOfTab(t.name) >= 0)
         .map(t => ({ name: t.name, back: (curMonth - monthOfTab(t.name) + 12) % 12 }))
         .filter(t => t.back > 0 && t.back <= lookback)
         .sort((a, b) => a.back - b.back);
-
-      if (!pastTabs.length) {
-        pastRides = [];
-        pastRidesAt = Date.now();
-        pastRidesLookback = lookback;
-        return;
-      }
-
-      const tabsToLoad = [];
-      for (const pt of pastTabs) {
-        const ws = ctx.workbook.worksheets.getItem(pt.name);
-        const used = ws.getUsedRangeOrNullObject(true); used.load('rowIndex,rowCount');
-        const hdr = ws.getRangeByIndexes(0, 0, 1, READ_COLS); hdr.load('text');
-        tabsToLoad.push({ name: pt.name, ws, used, hdr });
-      }
-      await ctx.sync();
-
-      const rangesToLoad = [];
-      for (const item of tabsToLoad) {
-        if (!item.used.isNullObject) {
-          const col = layoutOf(item.hdr.text[0]);
-          const lastRow = item.used.rowIndex + item.used.rowCount;
-          const top = Math.max(2, lastRow - SCAN_ROWS - 60);
-          if (lastRow >= top) {
-            const rg = item.ws.getRangeByIndexes(top - 1, 0, lastRow - top + 1, READ_COLS);
-            rg.load('values,text');
-            rangesToLoad.push({ item, col, top, rg });
-          }
+      const key = lookback + '|' + pastTabs.map(t => t.name).join('|');
+      if (key !== pastTabsKey || Date.now() - pastTabsAt > 1800e3) {
+        const got = [];
+        for (const pt of pastTabs) {
+          const ws = ctx.workbook.worksheets.getItem(pt.name); ws.__tab = pt.name;
+          const used = ws.getUsedRangeOrNullObject(true); used.load('rowIndex,rowCount');
+          const hdr = ws.getRangeByIndexes(0, 0, 1, READ_COLS); hdr.load('text');
+          await ctx.sync();
+          if (used.isNullObject) continue;
+          const col = layoutOf(hdr.text[0]);
+          if (!col.phone) continue;
+          (await readRows(ctx, ws, col, 2, used.rowIndex + used.rowCount)).forEach(r => got.push(r));
         }
+        pastTabRides = got; pastTabsKey = key; pastTabsAt = Date.now(); changed = true;
       }
-      if (rangesToLoad.length) await ctx.sync();
-
-      const collected = [];
-      for (const { col, top, rg } of rangesToLoad) {
-        for (let i = 0; i < rg.values.length; i++) {
-          const v = rg.values[i], t = rg.text[i];
-          const ts = rowTs(col, v, t);
-          if (!ts) continue;
-          const get = k => (col[k] ? String(t[col[k] - 1] == null ? '' : t[col[k] - 1]).trim() : '');
-          const f = { ts, row: String(top + i) };
-          RIDE_FIELDS.forEach(k => { f[k] = get(k); });
-          if (f.rsn === '0') f.rsn = '';
-          if (/^#+$/.test(f.phone)) f.phone = String(v[col.phone - 1]);
-          collected.push({ id: rideId(col, v, t, ts), row: top + i, f, notes: get('notes') });
-        }
+      const ck = curName + '|' + curTop;
+      if (curWs && curCol && curCol.phone && (ck !== curEarlyKey || Date.now() - curEarlyAt > 300e3)) {
+        curWs.__tab = curName;
+        curEarly = curTop > 2 ? await readRows(ctx, curWs, curCol, 2, curTop - 1) : [];
+        curEarlyKey = ck; curEarlyAt = Date.now(); changed = true;
       }
-      pastRides = collected;
-      pastRidesAt = Date.now();
-      pastRidesLookback = lookback;
-    } catch (e) {
-      /* ignore read errors on past tabs */
-    }
+    } catch (e) { /* a past tab that can't be read: try again next time */ }
+    if (changed) { pastRides = curEarly.concat(pastTabRides); pastPosted = false; }
   }
 
   function rowColor(cells, cols) { // the row's color: the most common fill among the ride columns
@@ -241,7 +240,7 @@
         const id = rideId(col, v, t, ts, top + i);
         rides.push({ id, row: top + i, f, cells, notes: get('notes') });
       }
-      await syncPastRides(ctx, allTabList);
+      await syncPastRides(ctx, allTabList, ws, col, top);
       return { name: ws.name, col, rides, lastRow };
     });
     X.byId = new Map(X.rides.map(r => [r.id, r]));
@@ -611,6 +610,11 @@
   /* ---------------- the loop ---------------- */
   let busy = false, sel = null, filter = 'open', loadErr = '';
   async function refresh() { await readSheet(); render(); }
+  async function postPast() { // the past rides, for the dashboard's ＋ Ride lookup (the server keeps them in memory only)
+    const rows = pastRides.filter(r => digits10(r.f.phone)).map(r => [r.id, r.f.ts, digits10(r.f.phone), r.f.first, r.f.last, r.f.eid, r.f.email, r.f.ada, r.f.pu, r.f.do, r.f.rsn]);
+    pastPosted = true;
+    try { await gm('/past', null, { rides: rows }); } catch (e) { pastPosted = false; pastRetryAt = Date.now() + 300e3; throw e; } // an older server: no /past
+  }
   async function tick() {
     if (busy) return;
     busy = true;
@@ -623,6 +627,7 @@
         await applyAdds();
         diff();
         try { await postOne(); } catch (e) { sync.err = e.message || String(e); }
+        if (!pastPosted && Date.now() > pastRetryAt) { try { await postPast(); } catch (e) { /* the dashboard lookup waits: tried again next tick */ } }
       }
       render();
     } catch (e) {
@@ -768,7 +773,7 @@
     const lookbackChanged = 'lookback' in patch && patch.lookback !== set.lookback;
     set = Object.assign({}, set, patch); ls.set('settings', set);
     applyAppearance(); render();
-    if (tabChanged || lookbackChanged) { pastRidesAt = 0; if (tabChanged) ridesTab = ''; tick(); }
+    if (tabChanged || lookbackChanged) { pastTabsKey = ''; curEarlyKey = ''; if (tabChanged) ridesTab = ''; tick(); }
     pushSnap(true);
   }
 

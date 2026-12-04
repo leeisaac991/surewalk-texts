@@ -69,7 +69,13 @@
   ws.name = 'November';
   const pairings = { name: 'Pairings', load() {}, getRangeByIndexes: () => ({ load() {}, text: [['11/10/2026', 'Driver', 'Navigator']] }),
     getUsedRangeOrNullObject: () => ({ isNullObject: false, rowIndex: 0, rowCount: 1, load() {} }), onSelectionChanged: { add() {} } };
-  const sheets = [pairings, ws].map((x, i) => Object.assign(x, { position: i }));
+  // FAKE_SHEET.past: [{ name, rows }] — earlier month tabs (read only), before the month's tab like the live workbook
+  const pastTabs = (window.FAKE_SHEET.past || []).map(pt => {
+    const g = pt.rows.map(row => row.map(typed)), at = (r, c) => (g[r] && g[r][c]) || { v: '', fmt: 'General' };
+    const rng = (r, c, h, w) => { const m = fn => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => fn(at(r + i, c + j)))); return { load() {}, get values() { return m(x => x.v); }, get text() { return m(text); } }; };
+    return { name: pt.name, load() {}, getRangeByIndexes: rng, getUsedRangeOrNullObject: () => ({ isNullObject: false, rowIndex: 0, rowCount: g.length, load() {} }), onSelectionChanged: { add() {} } };
+  });
+  const sheets = [pairings, ...pastTabs, ws].map((x, i) => Object.assign(x, { position: i }));
   const workbook = { name: 'Rides.xlsx', load() {}, worksheets: { items: sheets, load() {}, getFirst: () => sheets[0],
       getItem: n => { const x = sheets.find(t => t.name === n); if (!x) throw Object.assign(new Error(`no tab ${n}`), { code: 'ItemNotFound' }); return x; } },
     getSelectedRange: () => ({ address: ws.name + '!' + selected.replace(/^R(\d+)$/, 'A$1'), load() {} }) };
