@@ -485,6 +485,15 @@ console.log('rides dispatch touched first, and rides first seen late, still reac
   ok(!seen['5125550245'], 'not texted while cancelled');
   await B.js(`__xl.paint(${grow}, '#FFFFFF'); __xl.type(${grow}, '${C.rsn}', ''); 1`);
   await until(async () => { const r = await bridge(); (r.outbox || []).forEach(o => { seen[o.to.slice(-10)] = o; }); if ((r.outbox || []).length) await bridge([], r.outbox.map(o => ({ outId: o.outId, status: 'sent' }))); return seen['5125550245']; }, 'un-cancelled: Gil now gets the confirmation text');
+  // Bluetooth drops while the text is being handed to the iPhone: the Windows bridge says "unknown", the text still went
+  const hrow = top + 5;
+  await B.js(`__xl.row(${hrow}, ${JSON.stringify(ride(85, 0, 'Hux', 'Drop', '5125550246', 'PCL', 'Kins'))}); 1`);
+  await until(async () => { const r = await bridge(); const o = (r.outbox || []).find(x => x.to.endsWith('5125550246'));
+    if (o) { seen['5125550246'] = o; await bridge([], [{ outId: o.outId, status: 'unknown', error: "The phone didn't confirm it - check the iPhone before resending (the Bluetooth link closed)" }]); }
+    (r.outbox || []).filter(x => x !== o).forEach(x => bridge([], [{ outId: x.outId, status: 'sent' }])); return !!o; }, 'Hux is texted');
+  await until(async () => (await st('5125550246')).state === 'texted', 'Bluetooth dropped mid-send ("unknown"): the ride moves on to Texted, not stuck on Sending…');
+  const hs = await rpc('getState');
+  ok(!(hs.flags || []).some(f => f.phone === '5125550246' || String(f.phone || '').endsWith('5125550246')), 'no "Text may not have sent" flag for it');
 }
 
 console.log('👥 group rides by text: same pickup soon after each other -> asked who they ride with');
